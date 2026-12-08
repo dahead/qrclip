@@ -2,7 +2,7 @@
 // WebSocket-Relay. Verbindet sich selbststaendig neu (Smartphones trennen
 // Verbindungen beim Sperren des Bildschirms).
 
-import { decodeText, encodeText, splitParts } from "./codec.js";
+import { decodeBytes, encodeFile, encodeText, fileBlob, splitParts } from "./codec.js";
 import { keyBytesOf, open, randomId, seal } from "./crypto.js";
 import { Inbox, Outbox } from "./transfer.js";
 
@@ -19,9 +19,10 @@ const STALE_AFTER_HIDDEN_MS = 30000;
  *  - "state" { online: bool }   Verbindung zum Server
  *  - "peers" { count: number }  Anzahl anderer Geraete in der Kopplung
  *  - "text"  { id, text }       empfangener Text (bereits bestaetigt)
+ *  - "file"  { id, name, type, blob }  empfangene Datei (bereits bestaetigt)
  *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
  *  - "ack"   { id }             eigener Text ist vollstaendig angekommen
- *  - "error" { message }        empfangener Text war nicht lesbar
+ *  - "error" { message }        Empfangenes war nicht lesbar
  */
 export class Channel extends EventTarget {
   #pairing;
@@ -80,12 +81,20 @@ export class Channel extends EventTarget {
   /**
    * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen) und
    * liefert die Nachrichten-ID. Ohne Gegenstelle wird er zurueckgehalten und
-   * gesendet, sobald sie verbunden ist. Wirft TextTooLongError bei zu langem Text.
+   * gesendet, sobald sie verbunden ist. Wirft TooLargeError bei zu langem Text.
    */
   async sendText(text) {
     const { z, bytes } = await encodeText(text);
     const id = randomId();
     this.#outbox.add(id, z, splitParts(bytes));
+    return id;
+  }
+
+  /** Wie sendText, fuer eine Datei (File); Name und Typ reisen verschluesselt mit. */
+  async sendFile(file) {
+    const { z, bytes, file: meta } = await encodeFile(file);
+    const id = randomId();
+    this.#outbox.add(id, z, splitParts(bytes), meta);
     return id;
   }
 
@@ -128,9 +137,11 @@ export class Channel extends EventTarget {
     const { done, message } = this.#inbox.accept(header, opened.body);
     if (done) this.#send({ t: "done", id: header.id });
     if (!message) return;
-    const text = await decodeText(message.bytes, message.z);
-    if (text === null) this.#emit("error", { message: "Empfangener Text konnte nicht gelesen werden." });
-    else this.#emit("text", { id: message.id, text });
+    const raw = await decodeBytes(message.bytes, message.z);
+    const what = message.file ? "Empfangene Datei" : "Empfangener Text";
+    if (raw === null) this.#emit("error", { message: `${what} konnte nicht gelesen werden.` });
+    else if (message.file) this.#emit("file", { id: message.id, ...message.file, blob: fileBlob(raw, message.file) });
+    else this.#emit("text", { id: message.id, text: new TextDecoder().decode(raw) });
   }
 
   #setPeers(count) {

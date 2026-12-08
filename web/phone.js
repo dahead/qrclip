@@ -1,4 +1,4 @@
-// Smartphone-Seite: uebernimmt die Kopplung aus dem gescannten Link und sendet Texte.
+// Smartphone-Seite: uebernimmt die Kopplung aus dem gescannten Link und tauscht Texte und Dateien aus.
 
 import { Channel } from "./channel.js";
 import { formatPairing, parsePairing } from "./crypto.js";
@@ -50,7 +50,8 @@ function main() {
   attachStatus(channel, $("status"), "PC");
   attachConversation(
     channel,
-    { input: $("input"), sendButton: $("send"), history: $("history"), error: $("error") },
+    // Ohne accept/capture bietet das Smartphone selbst Kamera, Galerie und Dateien an.
+    { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
     { autoCopy: false, peerName: "PC" },
   );
   setupPasteButton($("input"));

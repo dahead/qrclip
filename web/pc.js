@@ -1,8 +1,8 @@
-// PC-Seite: erzeugt die Kopplung, zeigt sie als QR-Code und empfaengt Texte.
+// PC-Seite: erzeugt die Kopplung, zeigt sie als QR-Code und tauscht Texte und Dateien aus.
 
 import { Channel } from "./channel.js";
 import { formatPairing, newPairing, parsePairing } from "./crypto.js";
-import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
+import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // sessionStorage: Kopplung ueberlebt ein Neuladen, verschwindet aber mit dem Tab,
 // damit auf geteilten PCs kein Schluessel liegen bleibt.
@@ -73,11 +73,12 @@ async function main() {
 
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), "Smartphone");
-  attachConversation(
+  const { sendFiles } = attachConversation(
     channel,
-    { input: $("input"), sendButton: $("send"), history: $("history"), error: $("error") },
+    { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
     { autoCopy: true, peerName: "Smartphone" },
   );
+  attachFileDropAndPaste(sendFiles);
   setupQrToggle(channel);
   $("new-pairing").addEventListener("click", () => {
     sessionStorage.removeItem(STORAGE_KEY);

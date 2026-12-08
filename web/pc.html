@@ -37,7 +37,12 @@
       <label for="input">Text an das Smartphone senden</label>
       <textarea id="input" rows="3" placeholder="Text eingeben … (Strg+Enter sendet)"></textarea>
       <p id="error" class="error" role="alert"></p>
-      <button id="send" type="button">Senden</button>
+      <div class="toolbar">
+        <input id="file-input" type="file" multiple hidden>
+        <span class="hint toolbar-hint">Dateien auch per Drag &amp; Drop oder Strg+V</span>
+        <button id="file" type="button" class="secondary">Datei</button>
+        <button id="send" type="button">Senden</button>
+      </div>
     </section>
 
     <ul id="history" class="history" aria-live="polite"></ul>

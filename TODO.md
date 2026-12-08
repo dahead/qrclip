@@ -2,10 +2,6 @@
 
 Ideen für spätere Erweiterungen, grob nach Nutzen sortiert.
 
-- [ ] **Dateien und Fotos senden**, z. B. Foto vom Smartphone an den PC. Die
-      Übertragung in Teilen ist schon vorhanden; nötig sind ein Nachrichtentyp
-      mit Dateiname und MIME-Typ, eine Dateiauswahl und am PC ein Download per
-      Blob-URL. Bilder ggf. als Vorschau anzeigen.
 - [ ] **Auto-Kopieren nachholen:** Kommt ein Text an, während der PC-Tab im
       Hintergrund ist, beim nächsten Fokus in die Zwischenablage legen. Dazu ein
       Zähler im Tab-Titel, z. B. „(1) QR-Clip“.

@@ -2,7 +2,7 @@
 // (sonst laeuft die Warteschlange des Servers fuer den Empfaenger ueber und er
 // verwirft Nachrichten) und Eingang, der Teile wieder zusammensetzt.
 
-import { MAX_PARTS, MAX_TEXT_BYTES, concatBytes } from "./codec.js";
+import { MAX_BYTES, MAX_PARTS, concatBytes, fileMeta } from "./codec.js";
 
 /** Gleichzeitig unbestaetigte Teile; klein genug fuer die Server-Warteschlange. */
 const WINDOW = 4;
@@ -34,8 +34,9 @@ export class Outbox {
     this.#busy = busy;
   }
 
-  add(id, z, parts) {
-    this.#queue.push({ id, z, parts, sent: new Set(), acked: new Set() });
+  /** file = { name, type } bei Dateien, sonst null; reist im Kopf des ersten Teils mit. */
+  add(id, z, parts, file = null) {
+    this.#queue.push({ id, z, parts, file, sent: new Set(), acked: new Set() });
     this.pump();
   }
 
@@ -73,6 +74,7 @@ export class Outbox {
       for (let i = 0; i < msg.parts.length && inFlight < WINDOW; i++) {
         if (msg.sent.has(i) || msg.acked.has(i)) continue;
         const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
+        if (i === 0 && msg.file) header.f = msg.file;
         if (!this.#send(header, msg.parts[i])) {
           this.#arm(false);
           return;
@@ -114,7 +116,8 @@ export class Inbox {
   #seen = new Set();
 
   /**
-   * Nimmt einen Teil an. Liefert { done: true, message } beim letzten fehlenden
+   * Nimmt einen Teil an. message.file ist { name, type } bei Dateien, sonst
+   * null. Liefert { done: true, message } beim letzten fehlenden
    * Teil, { done: true } fuer bereits vollstaendige Nachrichten (der Sender hat
    * das "done" nicht erhalten), sonst { done: false }.
    */
@@ -131,14 +134,15 @@ export class Inbox {
       if (this.#incomplete.size >= MAX_INCOMPLETE) {
         this.#incomplete.delete(this.#incomplete.keys().next().value);
       }
-      entry = { n, z, parts: new Array(n), have: 0, size: 0 };
+      entry = { n, z, parts: new Array(n), have: 0, size: 0, file: null };
       this.#incomplete.set(id, entry);
     }
     if (entry.n !== n || entry.z !== z || entry.parts[i]) return partial;
     entry.parts[i] = body.slice();
+    if (i === 0) entry.file = fileMeta(header.f);
     entry.have++;
     entry.size += body.length;
-    if (entry.size > MAX_TEXT_BYTES) {
+    if (entry.size > MAX_BYTES) {
       this.#incomplete.delete(id);
       return partial;
     }
@@ -146,7 +150,7 @@ export class Inbox {
 
     this.#incomplete.delete(id);
     this.#remember(id);
-    return { done: true, message: { id, z, bytes: concatBytes(entry.parts) } };
+    return { done: true, message: { id, z, file: entry.file, bytes: concatBytes(entry.parts) } };
   }
 
   #remember(id) {

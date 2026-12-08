@@ -67,9 +67,10 @@ pub async fn file(Path(name): Path<String>) -> Response {
 }
 
 /// Strikte Sicherheits-Header: Nur eigene Skripte duerfen laufen, damit eine
-/// eingeschleuste Fremd-Ressource den Schluessel nicht abgreifen kann.
+/// eingeschleuste Fremd-Ressource den Schluessel nicht abgreifen kann. blob:
+/// erlaubt die im Browser erzeugte Vorschau empfangener Bilder.
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-    img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; \
+    img-src 'self' data: blob:; connect-src 'self' ws: wss:; base-uri 'none'; \
     form-action 'none'; frame-ancestors 'none'";
 
 pub async fn security_headers(request: Request, next: Next) -> Response {
