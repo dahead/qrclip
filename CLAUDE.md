@@ -1,0 +1,54 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+QR-Clip (`qrclip`): sends text from a smartphone to a PC (and back) without retyping. The PC page shows a QR code, the phone scans it with its stock camera app, and texts then travel end-to-end encrypted through a small WebSocket relay. Nothing is installed on PC or phone; the server is a single Rust binary with the web UI embedded.
+
+## Commands
+
+```sh
+cargo run --release                        # serves on 0.0.0.0:8080; open http://localhost:8080 on the PC
+cargo run -- --listen 127.0.0.1:18080      # alternate port (also: QRCLIP_LISTEN, QRCLIP_PUBLIC_URL)
+cargo fmt && cargo clippy --all-targets    # must be warning-free
+cargo test                                 # all tests
+cargo test relay::tests::rejects_full_room # single test
+cargo build --release --target x86_64-unknown-linux-musl  # static Linux binary (Proxmox LXC)
+cargo build --release --target x86_64-pc-windows-gnu      # qrclip.exe (needs mingw-w64)
+```
+
+There is no JS build step, bundler or JS test suite. Web files are embedded at compile time, so **any change under `web/` requires rebuilding and restarting the server** to take effect.
+
+## Architecture
+
+**Trust model (the core design constraint).** The QR code encodes `<base>/s#<sid>.<key>`: a 16-byte session ID and a 32-byte key, both base64url. The key lives only in the URL fragment, which browsers never send to the server. The server sees the session ID and ciphertext only. Do not add anything that moves the key or plaintext to the server (logging, query parameters, server-side QR generation).
+
+**Two protocol layers:**
+- Server → client: JSON `{"type":"peers","count":n}` (number of *other* peers in the room) and `{"type":"msg","data":"<base64>"}` (forwarded ciphertext).
+- Client → client (inside the ciphertext): JSON `{t:"text", id, v}` and `{t:"ack", id}`, sealed with NaCl secretbox as `base64(nonce || box)`. The receiver always acks, then drops duplicate IDs (replay protection).
+- The server forwards a client frame only if it is non-empty standard base64. The size limits must stay aligned: 512 KiB in the server's WebSocket handler, 500 K chars as the client-side frame limit in `channel.js`.
+
+**Server (`src/`):** `relay` holds the room map (session ID → peers with bounded mpsc senders) behind a std `Mutex` that is never held across `.await`. It caps rooms and peers per room and drops messages when a peer's queue is full. `ws` validates the session ID and payload, then runs a reader loop plus a writer task that also sends pings. `assets` serves the embedded files from a static table and adds the security headers. `info` (`/api/info`) gives the PC page the address to put in the QR code: `--public-url` if set, otherwise LAN IPv4 addresses. That matters because a page opened via `localhost` would otherwise encode an address the phone cannot reach.
+
+**Web (`web/`):** ES modules on top of two vendored classic scripts that expose globals (`window.nacl` from tweetnacl, `qrcode` from qrcode-generator).
+- `crypto.js` handles the pairing format and seal/open.
+- `channel.js` is an `EventTarget` wrapping the WebSocket. It emits `state`, `peers`, `text` and `ack`, and reconnects with backoff and on `visibilitychange`, because phones drop sockets when locked.
+- `ui.js` holds the shared pieces used by both pages: the conversation (composer and history), the status line, clipboard handling, and the `.when-paired` / `.when-unpaired` visibility toggling driven by the peer count.
+- `pc.js` and `phone.js` are the page entry points. The PC stores the pairing in `sessionStorage` (gone when the tab closes); the phone stores it in `localStorage` and strips the fragment from the URL after reading it.
+
+## Constraints that are easy to break
+
+- **No WebCrypto.** `crypto.subtle` is missing on plain `http://` LAN origins, and the server must work over HTTP in the LAN. That is why tweetnacl is used; `crypto.getRandomValues` does work without HTTPS. Similarly, `navigator.clipboard` exists only in secure contexts, so `copyText` falls back to `execCommand('copy')`.
+- **Strict CSP** (`script-src 'self'; style-src 'self'`): no inline scripts, inline styles or `style=` attributes, and no CDNs. Vendor libraries are copied into `web/vendor/`.
+- **New web files** must be registered in the `ASSETS` table in `src/assets.rs` (served under `/assets/<name>`). The HTML pages are served only via `/` (PC) and `/s` (phone).
+- **Received text** is rendered with `textContent` only, never as HTML.
+- **Hiding elements:** use the `hidden` attribute. CSS forces `[hidden] { display: none !important; }`.
+
+## Conventions
+
+- **Language:** UI text is German with umlauts. Code comments and Rust strings are German written in ASCII (`ae`/`oe`/`ue`).
+- **Rust:** no `unsafe`, no `unwrap()`/`expect()` outside tests; clippy and fmt must be clean.
+- **File size:** at most 600 lines per file.
+- **Comments:** never reference other files by name; they explain *why*.
+- **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The remote is `codeberg.org/dahead/QR-Clip` (private).
