@@ -76,7 +76,7 @@ async function main() {
   attachConversation(
     channel,
     { input: $("input"), sendButton: $("send"), history: $("history"), error: $("error") },
-    { autoCopy: true },
+    { autoCopy: true, peerName: "Smartphone" },
   );
   setupQrToggle(channel);
   $("new-pairing").addEventListener("click", () => {

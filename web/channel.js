@@ -10,6 +10,9 @@ import { Inbox, Outbox } from "./transfer.js";
 const MAX_FRAME_CHARS = 1000 * 1024;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 10000;
+// Nach so langer Sperre ist die alte Verbindung oft tot, ohne dass der Browser
+// es schon gemerkt hat; dann lieber sofort neu verbinden.
+const STALE_AFTER_HIDDEN_MS = 30000;
 
 /**
  * Ereignisse:
@@ -27,15 +30,25 @@ export class Channel extends EventTarget {
   #retryMs = RETRY_MIN_MS;
   #retryTimer = null;
   #closed = false;
+  #peers = 0;
+  #hiddenAt = 0;
   #inbox = new Inbox();
-  #outbox = new Outbox((header, body) => this.#send(header, body));
+  #outbox = new Outbox(
+    (header, body) => this.#peers > 0 && this.#send(header, body),
+    () => (this.#ws?.bufferedAmount ?? 0) > 0,
+  );
 
   constructor(pairing) {
     super();
     this.#pairing = pairing;
     this.#key = keyBytesOf(pairing);
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") this.#reconnectNow();
+      if (document.visibilityState === "hidden") {
+        this.#hiddenAt = Date.now();
+        return;
+      }
+      const stale = this.#hiddenAt > 0 && Date.now() - this.#hiddenAt > STALE_AFTER_HIDDEN_MS;
+      this.#reconnectNow(stale);
     });
   }
 
@@ -52,8 +65,7 @@ export class Channel extends EventTarget {
     ws.onclose = () => {
       if (this.#ws !== ws) return;
       this.#ws = null;
-      this.#emit("state", { online: false });
-      this.#emit("peers", { count: 0 });
+      this.#lost();
       this.#scheduleReconnect();
     };
   }
@@ -66,13 +78,12 @@ export class Channel extends EventTarget {
   }
 
   /**
-   * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen).
-   * Liefert die Nachrichten-ID oder null ohne Verbindung; wirft
-   * TextTooLongError bei zu langem Text.
+   * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen) und
+   * liefert die Nachrichten-ID. Ohne Gegenstelle wird er zurueckgehalten und
+   * gesendet, sobald sie verbunden ist. Wirft TextTooLongError bei zu langem Text.
    */
   async sendText(text) {
     const { z, bytes } = await encodeText(text);
-    if (this.#ws?.readyState !== WebSocket.OPEN) return null;
     const id = randomId();
     this.#outbox.add(id, z, splitParts(bytes));
     return id;
@@ -94,7 +105,7 @@ export class Channel extends EventTarget {
     } catch {
       return;
     }
-    if (event.type === "peers") this.#emit("peers", { count: event.count });
+    if (event.type === "peers") this.#setPeers(event.count);
     if (event.type === "msg") this.#handlePayload(open(this.#key, event.data));
   }
 
@@ -104,19 +115,34 @@ export class Channel extends EventTarget {
     if (!header || typeof header.id !== "string") return;
     if (header.t === "ack") {
       const progress = this.#outbox.ack(header.id, header.i);
-      if (!progress) return;
-      this.#emit("progress", progress);
-      if (progress.done) this.#emit("ack", { id: header.id });
+      if (progress) this.#emit("progress", progress);
+      return;
+    }
+    if (header.t === "done") {
+      if (this.#outbox.done(header.id)) this.#emit("ack", { id: header.id });
       return;
     }
     if (header.t !== "part" || !Number.isInteger(header.i)) return;
     // Immer bestaetigen, auch Duplikate: die erste Bestaetigung kann verloren sein.
     this.#send({ t: "ack", id: header.id, i: header.i });
-    const complete = this.#inbox.accept(header, opened.body);
-    if (!complete) return;
-    const text = await decodeText(complete.bytes, complete.z);
+    const { done, message } = this.#inbox.accept(header, opened.body);
+    if (done) this.#send({ t: "done", id: header.id });
+    if (!message) return;
+    const text = await decodeText(message.bytes, message.z);
     if (text === null) this.#emit("error", { message: "Empfangener Text konnte nicht gelesen werden." });
-    else this.#emit("text", { id: complete.id, text });
+    else this.#emit("text", { id: message.id, text });
+  }
+
+  #setPeers(count) {
+    this.#peers = count;
+    this.#emit("peers", { count });
+    // Neue oder zurueckgekehrte Gegenstelle: Unbestaetigtes kann verloren sein.
+    if (count > 0) this.#outbox.resend();
+  }
+
+  #lost() {
+    this.#emit("state", { online: false });
+    this.#setPeers(0);
   }
 
   #scheduleReconnect() {
@@ -126,8 +152,16 @@ export class Channel extends EventTarget {
     this.#retryMs = Math.min(this.#retryMs * 2, RETRY_MAX_MS);
   }
 
-  #reconnectNow() {
-    if (this.#closed || this.#ws) return;
+  #reconnectNow(force) {
+    if (this.#closed) return;
+    if (this.#ws) {
+      if (!force) return;
+      // Alte Verbindung verwerfen; ihr onclose wird ignoriert.
+      const old = this.#ws;
+      this.#ws = null;
+      old.close();
+      this.#lost();
+    }
     clearTimeout(this.#retryTimer);
     this.connect();
   }

@@ -95,3 +95,6 @@ Smartphone und das automatische Kopieren am PC zuverlässiger.
   Geräte oft voneinander (Client Isolation).
 - Maximale Textlänge: 20 MB. Lange Texte werden komprimiert und in Teilen
   übertragen, der Sender sieht den Fortschritt.
+- Ist die Gegenstelle gerade nicht verbunden (z. B. Smartphone gesperrt),
+  wartet der Text und wird zugestellt, sobald sie wieder da ist – solange die
+  Seite des Senders geöffnet bleibt.

@@ -51,7 +51,7 @@ function main() {
   attachConversation(
     channel,
     { input: $("input"), sendButton: $("send"), history: $("history"), error: $("error") },
-    { autoCopy: false },
+    { autoCopy: false, peerName: "PC" },
   );
   setupPasteButton($("input"));
   $("unpair").addEventListener("click", () => {

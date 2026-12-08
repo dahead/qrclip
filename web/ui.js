@@ -54,7 +54,7 @@ function createEntry(text, direction) {
     item.append(el("p", "entry-note", `Gekürzt angezeigt – insgesamt ${text.length.toLocaleString("de-DE")} Zeichen. „Kopieren“ kopiert alles.`));
   }
   const meta = el("div", "entry-meta");
-  const info = el("span", "entry-info", direction === "in" ? "empfangen" : "wird gesendet …");
+  const info = el("span", "entry-info", direction === "in" ? "empfangen" : "");
   const button = el("button", "secondary", "Kopieren");
   button.type = "button";
   button.addEventListener("click", async () => {
@@ -69,9 +69,17 @@ function createEntry(text, direction) {
 /**
  * Verbindet Eingabefeld, Senden-Button und Verlauf mit einem Kanal.
  * autoCopy: empfangenen Text sofort in die Zwischenablage legen (nur PC sinnvoll).
+ * peerName: Bezeichnung der Gegenstelle fuer Wartehinweise.
  */
-export function attachConversation(channel, { input, sendButton, history, error }, { autoCopy }) {
+export function attachConversation(channel, { input, sendButton, history, error }, { autoCopy, peerName }) {
+  // Noch nicht vollstaendig angekommene eigene Texte: id -> { info, percent }.
   const pending = new Map();
+  let peers = 0;
+
+  const describe = (entry) => {
+    if (peers === 0) return `wartet auf ${peerName} …`;
+    return entry.percent > 0 ? `wird gesendet … ${entry.percent} %` : "wird gesendet …";
+  };
 
   const send = async () => {
     const text = input.value;
@@ -89,11 +97,9 @@ export function attachConversation(channel, { input, sendButton, history, error 
     } finally {
       sendButton.disabled = false;
     }
-    if (!id) {
-      error.textContent = "Keine Verbindung – bitte kurz warten.";
-      return;
-    }
     const entry = createEntry(text, "out");
+    entry.percent = 0;
+    entry.info.textContent = describe(entry);
     pending.set(id, entry);
     history.prepend(entry.item);
     input.value = "";
@@ -106,8 +112,15 @@ export function attachConversation(channel, { input, sendButton, history, error 
 
   channel.addEventListener("progress", ({ detail }) => {
     const entry = pending.get(detail.id);
-    if (!entry || detail.done) return;
-    entry.info.textContent = `wird gesendet … ${Math.floor((detail.acked * 100) / detail.total)} %`;
+    if (!entry || detail.total < 2) return;
+    // Wird nach Datenverlust neu gesendet, soll die Anzeige nicht zuruecklaufen.
+    entry.percent = Math.max(entry.percent, Math.floor((detail.acked * 100) / detail.total));
+    entry.info.textContent = describe(entry);
+  });
+
+  channel.addEventListener("peers", ({ detail }) => {
+    peers = detail.count;
+    for (const entry of pending.values()) entry.info.textContent = describe(entry);
   });
 
   channel.addEventListener("error", ({ detail }) => {

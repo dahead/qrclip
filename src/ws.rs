@@ -18,6 +18,10 @@ use crate::relay::{JoinError, Relay};
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Haelt Verbindungen durch Proxys/NAT offen, die ruhende Verbindungen kappen.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
+/// Ohne jedes Lebenszeichen (auch kein Pong) gilt der Client als weg, etwa ein
+/// gesperrtes Smartphone. So sinkt die Teilnehmerzahl und die Gegenstelle haelt
+/// Texte zurueck, statt sie an eine tote Verbindung zu senden.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 /// Begrenzt den Speicher pro langsamem Client (Kapazitaet mal Nachrichtengroesse).
 /// Die Clients halten selbst nur wenige Teile gleichzeitig unbestaetigt.
 const OUTBOX_CAPACITY: usize = 16;
@@ -84,7 +88,7 @@ async fn run_session(socket: WebSocket, room: String, relay: Arc<Relay>) {
         }
     });
 
-    while let Some(Ok(message)) = stream.next().await {
+    while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
         match message {
             Message::Text(text) if is_valid_payload(&text) => relay.forward(&room, peer, &text),
             Message::Close(_) => break,

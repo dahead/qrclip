@@ -6,17 +6,32 @@ import { MAX_PARTS, MAX_TEXT_BYTES, concatBytes } from "./codec.js";
 
 /** Gleichzeitig unbestaetigte Teile; klein genug fuer die Server-Warteschlange. */
 const WINDOW = 4;
+/** Ohne Fortschritt so lange warten, bis erneut gesendet wird. */
+const RESEND_MS = 20000;
 /** Gleichzeitig halb empfangene Nachrichten; die aelteste wird verworfen. */
 const MAX_INCOMPLETE = 4;
 const SEEN_LIMIT = 200;
 
+/**
+ * Haelt eigene Nachrichten, bis der Empfaenger sie vollstaendig gemeldet hat
+ * ("done"). Bestaetigte Teile ("ack") steuern nur das Sendefenster: Laedt der
+ * Empfaenger zwischendurch neu, fehlen ihm bestaetigte Teile, und ohne "done"
+ * wird die ganze Nachricht erneut gesendet. Nachrichten gehen so nicht
+ * verloren, solange die Seite des Senders offen bleibt.
+ */
 export class Outbox {
   #queue = [];
   #send;
+  #busy;
+  #timer = null;
 
-  /** send(header, body) verschickt einen Teil und liefert false ohne Verbindung. */
-  constructor(send) {
+  /**
+   * send(header, body) verschickt einen Teil und liefert false, wenn gerade
+   * niemand erreichbar ist; busy() meldet, ob noch Daten im Socket-Puffer liegen.
+   */
+  constructor(send, busy) {
     this.#send = send;
+    this.#busy = busy;
   }
 
   add(id, z, parts) {
@@ -26,13 +41,26 @@ export class Outbox {
 
   /** Verbucht die Bestaetigung eines Teils; liefert den Fortschritt oder null. */
   ack(id, i) {
-    const msg = this.#queue.find((m) => m.id === id);
+    const msg = this.#find(id);
     if (!msg || !Number.isInteger(i) || i < 0 || i >= msg.parts.length) return null;
     msg.acked.add(i);
-    const done = msg.acked.size === msg.parts.length;
-    if (done) this.#queue.splice(this.#queue.indexOf(msg), 1);
     this.pump();
-    return { id, done, acked: msg.acked.size, total: msg.parts.length };
+    return { id, acked: msg.acked.size, total: msg.parts.length };
+  }
+
+  /** Empfaenger hat die Nachricht vollstaendig; liefert true, wenn sie noch offen war. */
+  done(id) {
+    const msg = this.#find(id);
+    if (!msg) return false;
+    this.#queue.splice(this.#queue.indexOf(msg), 1);
+    this.pump();
+    return true;
+  }
+
+  /** Alles Unbestaetigte erneut senden, z. B. weil die Gegenstelle neu verbunden ist. */
+  resend() {
+    for (const msg of this.#queue) msg.sent.clear();
+    this.pump();
   }
 
   /** Verschickt Teile der Reihe nach, solange das Fenster es erlaubt. */
@@ -45,11 +73,39 @@ export class Outbox {
       for (let i = 0; i < msg.parts.length && inFlight < WINDOW; i++) {
         if (msg.sent.has(i) || msg.acked.has(i)) continue;
         const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
-        if (!this.#send(header, msg.parts[i])) return;
+        if (!this.#send(header, msg.parts[i])) {
+          this.#arm(false);
+          return;
+        }
         msg.sent.add(i);
         inFlight++;
       }
     }
+    this.#arm(this.#queue.length > 0);
+  }
+
+  #find(id) {
+    return this.#queue.find((m) => m.id === id);
+  }
+
+  /** Startet die Wartezeit neu; jeder Fortschritt verschiebt das erneute Senden. */
+  #arm(active) {
+    clearTimeout(this.#timer);
+    this.#timer = active ? setTimeout(() => this.#onTimeout(), RESEND_MS) : null;
+  }
+
+  #onTimeout() {
+    // Langsame Leitung: Daten sind noch unterwegs, kein Grund zum Wiederholen.
+    if (this.#busy()) {
+      this.#arm(true);
+      return;
+    }
+    for (const msg of this.#queue) {
+      // Alles bestaetigt, aber nie vollstaendig gemeldet: Empfaenger hat Teile verloren.
+      if (msg.acked.size === msg.parts.length) msg.acked.clear();
+      msg.sent.clear();
+    }
+    this.pump();
   }
 }
 
@@ -58,15 +114,17 @@ export class Inbox {
   #seen = new Set();
 
   /**
-   * Nimmt einen Teil an. Liefert { id, z, bytes }, sobald die Nachricht
-   * vollstaendig ist, sonst null (auch fuer Duplikate und ungueltige Teile).
+   * Nimmt einen Teil an. Liefert { done: true, message } beim letzten fehlenden
+   * Teil, { done: true } fuer bereits vollstaendige Nachrichten (der Sender hat
+   * das "done" nicht erhalten), sonst { done: false }.
    */
   accept(header, body) {
     const { id, i, n, z } = header;
-    if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) return null;
-    if (!Number.isInteger(i) || i < 0 || i >= n || typeof z !== "boolean") return null;
+    const partial = { done: false };
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) return partial;
+    if (!Number.isInteger(i) || i < 0 || i >= n || typeof z !== "boolean") return partial;
     // Schutz gegen erneut eingespielte (Replay) oder doppelt zugestellte Nachrichten.
-    if (this.#seen.has(id)) return null;
+    if (this.#seen.has(id)) return { done: true };
 
     let entry = this.#incomplete.get(id);
     if (!entry) {
@@ -76,19 +134,19 @@ export class Inbox {
       entry = { n, z, parts: new Array(n), have: 0, size: 0 };
       this.#incomplete.set(id, entry);
     }
-    if (entry.n !== n || entry.z !== z || entry.parts[i]) return null;
+    if (entry.n !== n || entry.z !== z || entry.parts[i]) return partial;
     entry.parts[i] = body.slice();
     entry.have++;
     entry.size += body.length;
     if (entry.size > MAX_TEXT_BYTES) {
       this.#incomplete.delete(id);
-      return null;
+      return partial;
     }
-    if (entry.have < n) return null;
+    if (entry.have < n) return partial;
 
     this.#incomplete.delete(id);
     this.#remember(id);
-    return { id, z, bytes: concatBytes(entry.parts) };
+    return { done: true, message: { id, z, bytes: concatBytes(entry.parts) } };
   }
 
   #remember(id) {
