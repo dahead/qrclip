@@ -1,0 +1,22 @@
+[Unit]
+Description=qrclip - Text per QR-Code vom Smartphone an den PC
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/qrclip --listen 0.0.0.0:8080
+# Hinter einem Reverse-Proxy mit HTTPS stattdessen z. B.:
+# ExecStart=/usr/local/bin/qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org
+Restart=on-failure
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

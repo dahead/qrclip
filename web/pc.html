@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR-Clip – PC</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/vendor/nacl-fast.min.js"></script>
+  <script src="/assets/vendor/qrcode.js"></script>
+  <script type="module" src="/assets/pc.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>QR-Clip</h1>
+      <p id="status" class="status" data-kind="wait">Starte …</p>
+    </header>
+
+    <section id="pairing" class="card pairing">
+      <p>Mit der Kamera-App des Smartphones scannen:</p>
+      <div id="qr" class="qr" role="img" aria-label="QR-Code zur Kopplung"></div>
+      <p id="address-hint" class="hint" hidden>Netzwerk des Smartphones wählen:</p>
+      <select id="address" hidden></select>
+      <details>
+        <summary>Link anzeigen</summary>
+        <code id="pair-link" class="pair-link"></code>
+      </details>
+    </section>
+
+    <div class="toolbar when-paired" hidden>
+      <button id="toggle-qr" type="button" class="secondary">QR-Code ausblenden</button>
+      <button id="new-pairing" type="button" class="secondary">Neue Kopplung</button>
+    </div>
+
+    <section class="card when-paired" hidden>
+      <label for="input">Text an das Smartphone senden</label>
+      <textarea id="input" rows="3" placeholder="Text eingeben … (Strg+Enter sendet)"></textarea>
+      <p id="error" class="error" role="alert"></p>
+      <button id="send" type="button">Senden</button>
+    </section>
+
+    <ul id="history" class="history" aria-live="polite"></ul>
+  </main>
+</body>
+</html>

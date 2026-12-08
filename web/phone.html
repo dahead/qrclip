@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR-Clip</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/vendor/nacl-fast.min.js"></script>
+  <script type="module" src="/assets/phone.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>QR-Clip</h1>
+    </header>
+
+    <section id="unpaired" class="card" hidden>
+      <p>Nicht gekoppelt. Bitte die QR-Clip-Seite am PC öffnen und den QR-Code mit der Kamera scannen.</p>
+    </section>
+
+    <div id="paired" class="stack" hidden>
+      <p id="status" class="status" data-kind="wait">Verbinde …</p>
+      <section class="card when-unpaired" hidden>
+        <p class="hint">Der PC ist gerade nicht verbunden. Ist die QR-Clip-Seite am PC noch geöffnet? Zeigt sie einen neuen QR-Code, diesen erneut scannen.</p>
+      </section>
+
+      <section class="card when-paired" hidden>
+        <label for="input">Text an den PC senden</label>
+        <textarea id="input" rows="6" placeholder="Text einfügen oder eingeben …"></textarea>
+        <p id="error" class="error" role="alert"></p>
+        <div class="toolbar">
+          <button id="paste" type="button" class="secondary" hidden>Einfügen</button>
+          <button id="send" type="button">Senden</button>
+        </div>
+      </section>
+
+      <ul id="history" class="history" aria-live="polite"></ul>
+
+      <div class="toolbar">
+        <button id="unpair" type="button" class="secondary">Kopplung trennen</button>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

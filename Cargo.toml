@@ -1,0 +1,21 @@
+[package]
+name = "qrclip"
+version = "0.1.0"
+edition = "2024"
+description = "Text vom Smartphone per QR-Code-Kopplung Ende-zu-Ende-verschluesselt an den PC senden"
+license = "MIT"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+local-ip-address = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"
+panic = "abort"
