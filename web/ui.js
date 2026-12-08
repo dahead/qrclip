@@ -1,6 +1,10 @@
 // Gemeinsame Oberflaechen-Bausteine fuer PC- und Smartphone-Seite.
 
-import { TextTooLongError } from "./channel.js";
+import { MAX_TEXT_BYTES, TextTooLongError } from "./codec.js";
+
+// Sehr lange Texte nur angerissen anzeigen; das Rendern von Megabytes im
+// Verlauf macht die Seite traege. Kopiert wird immer der ganze Text.
+const PREVIEW_CHARS = 10000;
 
 /** Kopiert Text in die Zwischenablage; ohne HTTPS ueber den aelteren execCommand-Weg. */
 export async function copyText(text) {
@@ -43,7 +47,12 @@ function el(tag, className, text) {
 /** Eintrag im Verlauf; Text wird nur per textContent gesetzt (kein HTML aus fremden Daten). */
 function createEntry(text, direction) {
   const item = el("li", `entry ${direction}`);
-  const body = el("pre", "entry-text", text);
+  const shortened = text.length > PREVIEW_CHARS;
+  const body = el("pre", "entry-text", shortened ? `${text.slice(0, PREVIEW_CHARS)} …` : text);
+  item.append(body);
+  if (shortened) {
+    item.append(el("p", "entry-note", `Gekürzt angezeigt – insgesamt ${text.length.toLocaleString("de-DE")} Zeichen. „Kopieren“ kopiert alles.`));
+  }
   const meta = el("div", "entry-meta");
   const info = el("span", "entry-info", direction === "in" ? "empfangen" : "wird gesendet …");
   const button = el("button", "secondary", "Kopieren");
@@ -53,7 +62,7 @@ function createEntry(text, direction) {
     setTimeout(() => (button.textContent = "Kopieren"), 1500);
   });
   meta.append(info, button);
-  item.append(body, meta);
+  item.append(meta);
   return { item, info };
 }
 
@@ -64,17 +73,21 @@ function createEntry(text, direction) {
 export function attachConversation(channel, { input, sendButton, history, error }, { autoCopy }) {
   const pending = new Map();
 
-  const send = () => {
+  const send = async () => {
     const text = input.value;
     error.textContent = "";
-    if (!text.trim()) return;
+    if (!text.trim() || sendButton.disabled) return;
     let id;
+    // Komprimieren langer Texte dauert einen Moment; Doppelklick verhindern.
+    sendButton.disabled = true;
     try {
-      id = channel.sendText(text);
+      id = await channel.sendText(text);
     } catch (err) {
       if (!(err instanceof TextTooLongError)) throw err;
-      error.textContent = "Text ist zu lang.";
+      error.textContent = `Text ist zu lang (höchstens ${MAX_TEXT_BYTES / (1024 * 1024)} MB).`;
       return;
+    } finally {
+      sendButton.disabled = false;
     }
     if (!id) {
       error.textContent = "Keine Verbindung – bitte kurz warten.";
@@ -89,6 +102,16 @@ export function attachConversation(channel, { input, sendButton, history, error 
   sendButton.addEventListener("click", send);
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send();
+  });
+
+  channel.addEventListener("progress", ({ detail }) => {
+    const entry = pending.get(detail.id);
+    if (!entry || detail.done) return;
+    entry.info.textContent = `wird gesendet … ${Math.floor((detail.acked * 100) / detail.total)} %`;
+  });
+
+  channel.addEventListener("error", ({ detail }) => {
+    error.textContent = detail.message;
   });
 
   channel.addEventListener("ack", ({ detail }) => {

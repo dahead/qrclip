@@ -181,6 +181,7 @@ button.secondary:hover { opacity: 1; color: var(--text); background: var(--field
   overflow: auto;
 }
 
+.entry-note { margin: 0; color: var(--faint); font-size: .75rem; }
 .entry-meta { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .entry-info { color: var(--faint); font-size: .75rem; }
 .entry.out .entry-info::before { content: "↑ "; }

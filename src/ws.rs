@@ -13,11 +13,14 @@ use tokio::sync::mpsc;
 
 use crate::relay::{JoinError, Relay};
 
-/// Grosszuegig fuer lange Texte (Base64 von ca. 380 KB Klartext).
-const MAX_MESSAGE_BYTES: usize = 512 * 1024;
+/// Lange Texte zerlegen die Clients in Teile, die verschluesselt und als
+/// Base64 unter dieser Grenze bleiben.
+const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Haelt Verbindungen durch Proxys/NAT offen, die ruhende Verbindungen kappen.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
-const OUTBOX_CAPACITY: usize = 32;
+/// Begrenzt den Speicher pro langsamem Client (Kapazitaet mal Nachrichtengroesse).
+/// Die Clients halten selbst nur wenige Teile gleichzeitig unbestaetigt.
+const OUTBOX_CAPACITY: usize = 16;
 /// 16 zufaellige Bytes in Base64url ohne Padding.
 const ROOM_ID_LEN: usize = 22;
 

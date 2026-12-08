@@ -26,14 +26,15 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 
 **Two protocol layers:**
 - Server → client: JSON `{"type":"peers","count":n}` (number of *other* peers in the room) and `{"type":"msg","data":"<base64>"}` (forwarded ciphertext).
-- Client → client (inside the ciphertext): JSON `{t:"text", id, v}` and `{t:"ack", id}`, sealed with NaCl secretbox as `base64(nonce || box)`. The receiver always acks, then drops duplicate IDs (replay protection).
-- The server forwards a client frame only if it is non-empty standard base64. The size limits must stay aligned: 512 KiB in the server's WebSocket handler, 500 K chars as the client-side frame limit in `channel.js`.
+- Client → client (inside the ciphertext): plaintext is `u16 header length || header JSON || body bytes`, sealed with NaCl secretbox as `base64(nonce || box)`. A text is UTF-8, deflate-compressed when that helps (`CompressionStream`, works without HTTPS), and split into parts of 600 KiB: header `{t:"part", id, i, n, z}` plus the part as body. The receiver acks every part (`{t:"ack", id, i}`), even duplicates, and drops parts of already completed IDs (replay protection). The sender keeps at most 4 parts unacked, so the server's per-peer queue never overflows.
+- The server forwards a client frame only if it is non-empty standard base64. The size limits must stay aligned: 1 MiB in the server's WebSocket handler, 1000 K chars as the client-side frame limit in `channel.js`, 600 KiB per part. Texts are capped at 20 MB (UTF-8, uncompressed).
 
 **Server (`src/`):** `relay` holds the room map (session ID → peers with bounded mpsc senders) behind a std `Mutex` that is never held across `.await`. It caps rooms and peers per room and drops messages when a peer's queue is full. `ws` validates the session ID and payload, then runs a reader loop plus a writer task that also sends pings. `assets` serves the embedded files from a static table and adds the security headers. `info` (`/api/info`) gives the PC page the address to put in the QR code: `--public-url` if set, otherwise LAN IPv4 addresses. That matters because a page opened via `localhost` would otherwise encode an address the phone cannot reach.
 
 **Web (`web/`):** ES modules on top of two vendored classic scripts that expose globals (`window.nacl` from tweetnacl, `qrcode` from qrcode-generator).
 - `crypto.js` handles the pairing format and seal/open.
-- `channel.js` is an `EventTarget` wrapping the WebSocket. It emits `state`, `peers`, `text` and `ack`, and reconnects with backoff and on `visibilitychange`, because phones drop sockets when locked.
+- `codec.js` turns text into bytes (compression, size limits, splitting); `transfer.js` holds the `Outbox` (send window) and `Inbox` (reassembly, duplicate detection).
+- `channel.js` is an `EventTarget` wrapping the WebSocket. It emits `state`, `peers`, `text`, `progress`, `ack` and `error`, and reconnects with backoff and on `visibilitychange`, because phones drop sockets when locked.
 - `ui.js` holds the shared pieces used by both pages: the conversation (composer and history), the status line, clipboard handling, and the `.when-paired` / `.when-unpaired` visibility toggling driven by the peer count.
 - `pc.js` and `phone.js` are the page entry points. The PC stores the pairing in `sessionStorage` (gone when the tab closes); the phone stores it in `localStorage` and strips the fragment from the URL after reading it.
 

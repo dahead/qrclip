@@ -33,6 +33,8 @@ static ASSETS: &[Asset] = &[
     asset!("style.css", CSS),
     asset!("favicon.svg", SVG),
     asset!("crypto.js", JS),
+    asset!("codec.js", JS),
+    asset!("transfer.js", JS),
     asset!("channel.js", JS),
     asset!("ui.js", JS),
     asset!("pc.js", JS),

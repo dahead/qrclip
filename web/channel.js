@@ -2,22 +2,23 @@
 // WebSocket-Relay. Verbindet sich selbststaendig neu (Smartphones trennen
 // Verbindungen beim Sperren des Bildschirms).
 
+import { decodeText, encodeText, splitParts } from "./codec.js";
 import { keyBytesOf, open, randomId, seal } from "./crypto.js";
+import { Inbox, Outbox } from "./transfer.js";
 
-// Muss unter dem Nachrichtenlimit des Servers (512 KiB) bleiben.
-const MAX_FRAME_CHARS = 500 * 1024;
+// Muss unter dem Nachrichtenlimit des Servers (1 MiB) bleiben.
+const MAX_FRAME_CHARS = 1000 * 1024;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 10000;
-const SEEN_LIMIT = 200;
-
-export class TextTooLongError extends Error {}
 
 /**
  * Ereignisse:
  *  - "state" { online: bool }   Verbindung zum Server
  *  - "peers" { count: number }  Anzahl anderer Geraete in der Kopplung
  *  - "text"  { id, text }       empfangener Text (bereits bestaetigt)
- *  - "ack"   { id }             eigener Text ist angekommen
+ *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
+ *  - "ack"   { id }             eigener Text ist vollstaendig angekommen
+ *  - "error" { message }        empfangener Text war nicht lesbar
  */
 export class Channel extends EventTarget {
   #pairing;
@@ -26,7 +27,8 @@ export class Channel extends EventTarget {
   #retryMs = RETRY_MIN_MS;
   #retryTimer = null;
   #closed = false;
-  #seen = new Set();
+  #inbox = new Inbox();
+  #outbox = new Outbox((header, body) => this.#send(header, body));
 
   constructor(pairing) {
     super();
@@ -63,16 +65,24 @@ export class Channel extends EventTarget {
     this.#ws = null;
   }
 
-  /** Sendet Text verschluesselt; liefert die Nachrichten-ID oder null ohne Verbindung. */
-  sendText(text) {
+  /**
+   * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen).
+   * Liefert die Nachrichten-ID oder null ohne Verbindung; wirft
+   * TextTooLongError bei zu langem Text.
+   */
+  async sendText(text) {
+    const { z, bytes } = await encodeText(text);
+    if (this.#ws?.readyState !== WebSocket.OPEN) return null;
     const id = randomId();
-    return this.#send({ t: "text", id, v: text }) ? id : null;
+    this.#outbox.add(id, z, splitParts(bytes));
+    return id;
   }
 
-  #send(payload) {
+  #send(header, body) {
     if (this.#ws?.readyState !== WebSocket.OPEN) return false;
-    const frame = seal(this.#key, payload);
-    if (frame.length > MAX_FRAME_CHARS) throw new TextTooLongError();
+    const frame = seal(this.#key, header, body);
+    // Teile sind so bemessen, dass das nie passiert; Schutz gegen stilles Verwerfen.
+    if (frame.length > MAX_FRAME_CHARS) throw new RangeError("Frame zu gross");
     this.#ws.send(frame);
     return true;
   }
@@ -88,24 +98,25 @@ export class Channel extends EventTarget {
     if (event.type === "msg") this.#handlePayload(open(this.#key, event.data));
   }
 
-  #handlePayload(payload) {
+  async #handlePayload(opened) {
     // Nicht entschluesselbar = fremder oder manipulierter Inhalt: ignorieren.
-    if (!payload || typeof payload.id !== "string") return;
-    if (payload.t === "ack") {
-      this.#emit("ack", { id: payload.id });
+    const header = opened?.header;
+    if (!header || typeof header.id !== "string") return;
+    if (header.t === "ack") {
+      const progress = this.#outbox.ack(header.id, header.i);
+      if (!progress) return;
+      this.#emit("progress", progress);
+      if (progress.done) this.#emit("ack", { id: header.id });
       return;
     }
-    if (payload.t !== "text" || typeof payload.v !== "string") return;
-    this.#send({ t: "ack", id: payload.id });
-    // Schutz gegen erneut eingespielte (Replay) oder doppelt zugestellte Nachrichten.
-    if (this.#seen.has(payload.id)) return;
-    this.#remember(payload.id);
-    this.#emit("text", { id: payload.id, text: payload.v });
-  }
-
-  #remember(id) {
-    this.#seen.add(id);
-    if (this.#seen.size > SEEN_LIMIT) this.#seen.delete(this.#seen.values().next().value);
+    if (header.t !== "part" || !Number.isInteger(header.i)) return;
+    // Immer bestaetigen, auch Duplikate: die erste Bestaetigung kann verloren sein.
+    this.#send({ t: "ack", id: header.id, i: header.i });
+    const complete = this.#inbox.accept(header, opened.body);
+    if (!complete) return;
+    const text = await decodeText(complete.bytes, complete.z);
+    if (text === null) this.#emit("error", { message: "Empfangener Text konnte nicht gelesen werden." });
+    else this.#emit("text", { id: complete.id, text });
   }
 
   #scheduleReconnect() {

@@ -68,10 +68,24 @@ export function keyBytesOf(pairing) {
   return fromBase64Url(pairing.key);
 }
 
-/** Verschluesselt ein Objekt; Ergebnis ist Base64(nonce || box). */
-export function seal(keyBytes, payload) {
+const EMPTY = new Uint8Array(0);
+// Laengenfeld des Kopfes; Koepfe sind kurze Steuerdaten, 64 KiB reichen weit.
+const HEAD_LEN_BYTES = 2;
+const MAX_HEAD_BYTES = 0xffff;
+
+/**
+ * Verschluesselt einen Kopf (JSON) und optional Binaerdaten.
+ * Klartext: Kopflaenge (2 Byte) || Kopf || Daten. So muessen Binaerdaten nicht
+ * zusaetzlich als Base64 im JSON stecken. Ergebnis ist Base64(nonce || box).
+ */
+export function seal(keyBytes, header, body = EMPTY) {
+  const head = new TextEncoder().encode(JSON.stringify(header));
+  if (head.length > MAX_HEAD_BYTES) throw new RangeError("Kopf zu gross");
+  const plain = new Uint8Array(HEAD_LEN_BYTES + head.length + body.length);
+  new DataView(plain.buffer).setUint16(0, head.length);
+  plain.set(head, HEAD_LEN_BYTES);
+  plain.set(body, HEAD_LEN_BYTES + head.length);
   const nonce = nacl.randomBytes(NONCE_BYTES);
-  const plain = new TextEncoder().encode(JSON.stringify(payload));
   const box = nacl.secretbox(plain, nonce, keyBytes);
   const out = new Uint8Array(nonce.length + box.length);
   out.set(nonce);
@@ -79,7 +93,10 @@ export function seal(keyBytes, payload) {
   return bytesToBase64(out);
 }
 
-/** Entschluesselt und prueft die Integritaet; null bei Manipulation oder falschem Schluessel. */
+/**
+ * Entschluesselt und prueft die Integritaet.
+ * Liefert { header, body } oder null bei Manipulation oder falschem Schluessel.
+ */
 export function open(keyBytes, data) {
   let bytes;
   try {
@@ -89,9 +106,12 @@ export function open(keyBytes, data) {
   }
   if (bytes.length <= NONCE_BYTES) return null;
   const plain = nacl.secretbox.open(bytes.subarray(NONCE_BYTES), bytes.subarray(0, NONCE_BYTES), keyBytes);
-  if (!plain) return null;
+  if (!plain || plain.length < HEAD_LEN_BYTES) return null;
+  const headLen = new DataView(plain.buffer, plain.byteOffset).getUint16(0);
+  if (plain.length < HEAD_LEN_BYTES + headLen) return null;
   try {
-    return JSON.parse(new TextDecoder().decode(plain));
+    const header = JSON.parse(new TextDecoder().decode(plain.subarray(HEAD_LEN_BYTES, HEAD_LEN_BYTES + headLen)));
+    return { header, body: plain.subarray(HEAD_LEN_BYTES + headLen) };
   } catch {
     return null;
   }

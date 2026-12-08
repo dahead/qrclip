@@ -93,4 +93,5 @@ Smartphone und das automatische Kopieren am PC zuverlässiger.
 
 - Smartphone und Server müssen sich erreichen können. Gäste-WLANs isolieren
   Geräte oft voneinander (Client Isolation).
-- Maximale Textlänge: ca. 350 KB.
+- Maximale Textlänge: 20 MB. Lange Texte werden komprimiert und in Teilen
+  übertragen, der Sender sieht den Fortschritt.
