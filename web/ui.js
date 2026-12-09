@@ -1,6 +1,7 @@
 // Gemeinsame Oberflaechen-Bausteine fuer PC- und Smartphone-Seite.
 
 import { MAX_BYTES, TooLargeError, isPreviewable } from "./codec.js";
+import { locale, t } from "./i18n.js";
 
 // Sehr lange Texte nur angerissen anzeigen; das Rendern von Megabytes im
 // Verlauf macht die Seite traege. Kopiert wird immer der ganze Text.
@@ -52,15 +53,15 @@ function createEntry(text, direction) {
   const body = el("pre", "entry-text", shortened ? `${text.slice(0, PREVIEW_CHARS)} …` : text);
   item.append(body);
   if (shortened) {
-    item.append(el("p", "entry-note", `Gekürzt angezeigt – insgesamt ${text.length.toLocaleString("de-DE")} Zeichen. „Kopieren“ kopiert alles.`));
+    item.append(el("p", "entry-note", t("shortened", { count: text.length.toLocaleString(locale()) })));
   }
   const meta = el("div", "entry-meta");
-  const info = el("span", "entry-info", direction === "in" ? "empfangen" : "");
-  const button = el("button", "secondary", "Kopieren");
+  const info = el("span", "entry-info", direction === "in" ? t("entryReceived") : "");
+  const button = el("button", "secondary", t("copy"));
   button.type = "button";
   button.addEventListener("click", async () => {
-    button.textContent = (await copyText(text)) ? "Kopiert ✓" : "Fehlgeschlagen";
-    setTimeout(() => (button.textContent = "Kopieren"), 1500);
+    button.textContent = (await copyText(text)) ? t("copied") : t("copyFailed");
+    setTimeout(() => (button.textContent = t("copy")), 1500);
   });
   meta.append(info, button);
   item.append(meta);
@@ -70,8 +71,8 @@ function createEntry(text, direction) {
 export function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toLocaleString("de-DE", { maximumFractionDigits: 0 })} KB`;
-  return `${(kb / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
+  if (kb < 1024) return `${kb.toLocaleString(locale(), { maximumFractionDigits: 0 })} KB`;
+  return `${(kb / 1024).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB`;
 }
 
 /**
@@ -94,10 +95,10 @@ function createFileEntry({ name, type, blob }, direction) {
   line.append(el("span", "entry-name", name), el("span", "entry-size", formatSize(blob.size)));
   item.append(line);
   const meta = el("div", "entry-meta");
-  const info = el("span", "entry-info", direction === "in" ? "empfangen" : "");
+  const info = el("span", "entry-info", direction === "in" ? t("entryReceived") : "");
   meta.append(info);
   if (direction === "in") {
-    const save = el("a", "button secondary", "Speichern");
+    const save = el("a", "button secondary", t("save"));
     save.href = url;
     save.download = name;
     meta.append(save);
@@ -117,8 +118,8 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
   let peers = 0;
 
   const describe = (entry) => {
-    if (peers === 0) return `wartet auf ${peerName} …`;
-    return entry.percent > 0 ? `wird gesendet … ${entry.percent} %` : "wird gesendet …";
+    if (peers === 0) return t("entryWaiting", { peer: peerName });
+    return entry.percent > 0 ? t("entrySendingPercent", { percent: entry.percent }) : t("entrySending");
   };
 
   const track = (id, entry) => {
@@ -152,7 +153,7 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
         id = await channel.sendText(text);
       } catch (err) {
         if (!(err instanceof TooLargeError)) throw err;
-        error.textContent = `Text ist zu lang (höchstens ${MAX_MB} MB).`;
+        error.textContent = t("textTooLong", { mb: MAX_MB });
         return;
       }
       track(id, createEntry(text, "out"));
@@ -171,10 +172,10 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
           track(id, createFileEntry({ name: file.name, type: file.type, blob: file }, "out"));
         } catch (err) {
           if (!(err instanceof TooLargeError)) throw err;
-          tooLarge.push(`„${file.name}“`);
+          tooLarge.push(t("quoted", { name: file.name }));
         }
       }
-      if (tooLarge.length > 0) error.textContent = `Zu groß (höchstens ${MAX_MB} MB): ${tooLarge.join(", ")}`;
+      if (tooLarge.length > 0) error.textContent = t("filesTooLarge", { mb: MAX_MB, files: tooLarge.join(", ") });
     });
   };
 
@@ -204,14 +205,14 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
   });
 
   channel.addEventListener("error", ({ detail }) => {
-    error.textContent = detail.message;
+    error.textContent = t(detail.file ? "unreadableFile" : "unreadableText");
   });
 
   channel.addEventListener("ack", ({ detail }) => {
     const entry = pending.get(detail.id);
     if (!entry) return;
     pending.delete(detail.id);
-    entry.info.textContent = "angekommen ✓";
+    entry.info.textContent = t("entryDelivered");
     entry.item.classList.add("delivered");
   });
 
@@ -219,7 +220,7 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
     const entry = createEntry(detail.text, "in");
     history.prepend(entry.item);
     if (autoCopy && document.hasFocus() && (await copyText(detail.text))) {
-      entry.info.textContent = "empfangen – in Zwischenablage kopiert ✓";
+      entry.info.textContent = t("entryReceivedCopied");
     }
   });
 
@@ -280,7 +281,7 @@ function nameScreenshot(file) {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}.${pad(now.getMinutes())}.${pad(now.getSeconds())}`;
-  return new File([file], `Bildschirmfoto ${stamp}.png`, { type: file.type });
+  return new File([file], `${t("screenshotName", { stamp })}.png`, { type: file.type });
 }
 
 /** Statusanzeige fuer Server-Verbindung und Gegenstelle. */
@@ -289,11 +290,11 @@ export function attachStatus(channel, statusEl, peerName) {
   let blocked = null;
   let peers = 0;
   const render = () => {
-    if (blocked === "full") setStatus(statusEl, "Diese Kopplung ist schon mit einem anderen Gerät belegt. Am PC „Neue Kopplung“ wählen und neu scannen.", "error");
-    else if (blocked === "replaced") setStatus(statusEl, "Diese Kopplung ist in einem anderen Fenster geöffnet. Zum Fortsetzen neu laden.", "error");
-    else if (!online) setStatus(statusEl, "Keine Verbindung zum Server – verbinde neu …", "error");
-    else if (peers > 0) setStatus(statusEl, `${peerName} verbunden`, "ok");
-    else setStatus(statusEl, `Warte auf ${peerName} …`, "wait");
+    if (blocked === "full") setStatus(statusEl, t("statusFull"), "error");
+    else if (blocked === "replaced") setStatus(statusEl, t("statusReplaced"), "error");
+    else if (!online) setStatus(statusEl, t("statusOffline"), "error");
+    else if (peers > 0) setStatus(statusEl, t("statusConnected", { peer: peerName }), "ok");
+    else setStatus(statusEl, t("statusWaiting", { peer: peerName }), "wait");
   };
   channel.addEventListener("state", ({ detail }) => {
     online = detail.online;

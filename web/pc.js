@@ -2,6 +2,7 @@
 
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
+import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // sessionStorage: Kopplung ueberlebt ein Neuladen, verschwindet aber mit dem Tab,
@@ -61,7 +62,7 @@ function setupQrToggle(channel) {
   const toggle = $("toggle-qr");
   const setVisible = (visible) => {
     box.hidden = !visible;
-    toggle.textContent = visible ? "QR-Code ausblenden" : "QR-Code anzeigen";
+    toggle.textContent = visible ? t("hideQr") : t("showQr");
   };
   toggle.addEventListener("click", () => setVisible(box.hidden));
   // Nach erfolgreicher Kopplung stoert der grosse Code nur.
@@ -69,15 +70,16 @@ function setupQrToggle(channel) {
 }
 
 async function main() {
+  await initI18n();
   const pairing = loadOrCreatePairing();
   const channel = new Channel(pairing, deviceIdFrom(sessionStorage, DEVICE_KEY));
 
   attachPairedVisibility(channel);
-  attachStatus(channel, $("status"), "Smartphone");
+  attachStatus(channel, $("status"), t("peerPhone"));
   const { sendFiles } = attachConversation(
     channel,
     { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
-    { autoCopy: true, peerName: "Smartphone" },
+    { autoCopy: true, peerName: t("peerPhone") },
   );
   attachFileDropAndPaste(sendFiles);
   setupQrToggle(channel);

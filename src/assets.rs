@@ -26,6 +26,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const JS: &str = "text/javascript; charset=utf-8";
 const SVG: &str = "image/svg+xml";
+const JSON: &str = "application/json; charset=utf-8";
 
 static ASSETS: &[Asset] = &[
     asset!("pc.html", HTML),
@@ -36,6 +37,9 @@ static ASSETS: &[Asset] = &[
     asset!("codec.js", JS),
     asset!("transfer.js", JS),
     asset!("channel.js", JS),
+    asset!("i18n.js", JS),
+    asset!("i18n/en.json", JSON),
+    asset!("i18n/de.json", JSON),
     asset!("ui.js", JS),
     asset!("pc.js", JS),
     asset!("phone.js", JS),
@@ -97,8 +101,72 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
 mod tests {
     use super::*;
 
+    use std::collections::BTreeSet;
+
     #[test]
     fn all_assets_have_content() {
         assert!(ASSETS.iter().all(|a| !a.body.is_empty()));
+    }
+
+    fn keys(body: &str) -> BTreeSet<String> {
+        let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(body).unwrap();
+        assert!(map.values().all(|v| v.is_string()));
+        map.keys().cloned().collect()
+    }
+
+    fn languages() -> Vec<&'static Asset> {
+        ASSETS
+            .iter()
+            .filter(|a| a.name.starts_with("i18n/"))
+            .collect()
+    }
+
+    fn english() -> BTreeSet<String> {
+        keys(serve_body("i18n/en.json"))
+    }
+
+    fn serve_body(name: &str) -> &'static str {
+        ASSETS.iter().find(|a| a.name == name).unwrap().body
+    }
+
+    /// Alle Woerter zwischen `prefix` und dem naechsten Anfuehrungszeichen;
+    /// davor darf kein Namenszeichen stehen (sonst passt `t("` auch in `split("`).
+    fn quoted_after<'a>(body: &'a str, prefix: &str) -> Vec<&'a str> {
+        body.match_indices(prefix)
+            .filter(|(at, _)| {
+                body[..*at]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '.')
+            })
+            .filter_map(|(at, _)| body[at + prefix.len()..].split('"').next())
+            .collect()
+    }
+
+    #[test]
+    fn all_languages_have_the_same_keys() {
+        let reference = english();
+        assert!(languages().len() >= 2);
+        for lang in languages() {
+            assert_eq!(keys(lang.body), reference, "{}", lang.name);
+        }
+    }
+
+    #[test]
+    fn every_used_key_is_translated() {
+        let reference = english();
+        for asset in ASSETS.iter().filter(|a| !a.name.starts_with("vendor/")) {
+            let mut used = quoted_after(asset.body, "t(\"");
+            for attr in [
+                "data-i18n=\"",
+                "data-i18n-placeholder=\"",
+                "data-i18n-aria-label=\"",
+            ] {
+                used.extend(quoted_after(asset.body, attr));
+            }
+            for key in used {
+                assert!(reference.contains(key), "{}: {key}", asset.name);
+            }
+        }
     }
 }

@@ -27,7 +27,7 @@ const CLOSE_ROOM_FULL = 4002;
  *  - "file"  { id, name, type, blob }  empfangene Datei (bereits bestaetigt)
  *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
  *  - "ack"   { id }             eigener Text ist vollstaendig angekommen
- *  - "error" { message }        Empfangenes war nicht lesbar
+ *  - "error" { file }           Empfangenes war nicht lesbar (file: war eine Datei)
  */
 export class Channel extends EventTarget {
   #pairing;
@@ -150,8 +150,7 @@ export class Channel extends EventTarget {
     if (done) this.#send({ t: "done", id: header.id });
     if (!message) return;
     const raw = await decodeBytes(message.bytes, message.z);
-    const what = message.file ? "Empfangene Datei" : "Empfangener Text";
-    if (raw === null) this.#emit("error", { message: `${what} konnte nicht gelesen werden.` });
+    if (raw === null) this.#emit("error", { file: Boolean(message.file) });
     else if (message.file) this.#emit("file", { id: message.id, ...message.file, blob: fileBlob(raw, message.file) });
     else this.#emit("text", { id: message.id, text: new TextDecoder().decode(raw) });
   }

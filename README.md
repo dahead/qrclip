@@ -12,8 +12,8 @@ camera, done. Nothing to install on either device: both just use the browser.
 
 1. On the PC, open `http://<server>:8080`. A QR code appears.
 2. Scan it with the phone's camera app and open the link.
-3. Type or paste a text (or pick a file) on either device and press **Senden**.
-4. It shows up on the other device. Copy it with **Kopieren**, or save the file.
+3. Type or paste a text (or pick a file) on either device and press **Send**.
+4. It shows up on the other device. Copy it with **Copy**, or save the file.
    The PC copies received text to the clipboard automatically while its tab
    is in the foreground.
 
@@ -21,6 +21,8 @@ The pairing lasts as long as the PC tab stays open. The phone remembers it,
 so there is no need to scan again. Texts and files can be up to 20 MB. If the
 other device is offline for a moment (e.g. a locked phone), the message waits
 and is delivered once it is back, as long as the sender's page stays open.
+
+The page is in English, or in German if that is the browser's language.
 
 ## Security
 
@@ -71,7 +73,7 @@ qr.example.org {
 ```
 
 Start qrclip with `--listen 127.0.0.1:8080 --public-url https://qr.example.org`.
-Over HTTPS, the phone's **Einfügen** (paste) button and automatic copying on
+Over HTTPS, the phone's **Paste** button and automatic copying on
 the PC work more reliably.
 
 ## Troubleshooting

@@ -37,6 +37,7 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 - `crypto.js` handles the pairing format and seal/open.
 - `codec.js` turns text and files into bytes (compression, size limits, splitting, file name/type sanitizing); `transfer.js` holds the `Outbox` (send window) and `Inbox` (reassembly, duplicate detection).
 - `channel.js` is an `EventTarget` wrapping the WebSocket. It emits `state`, `peers`, `text`, `file`, `progress`, `ack` and `error`, and reconnects with backoff and on `visibilitychange` (forcing a fresh socket after 30 s hidden), because phones drop sockets when locked.
+- `i18n.js` translates the UI: English is the default and fallback, German (and later more) is picked from `navigator.languages`. Strings live in `i18n/<lang>.json`; static HTML text carries `data-i18n`, `data-i18n-placeholder` or `data-i18n-aria-label` (the HTML already holds the English text), JS uses `t(key, params)` with `{name}` placeholders. Until the strings are loaded, `data-i18n-pending` on `<html>` hides `main`, so English does not flash up. Pages await `initI18n()` before anything else.
 - `ui.js` holds the shared pieces used by both pages: the conversation (composer and history), file entries with preview and save link, drag & drop and Ctrl+V for files (PC only), the status line, clipboard handling, and the `.when-paired` / `.when-unpaired` visibility toggling driven by the peer count.
 - `pc.js` and `phone.js` are the page entry points. The PC stores the pairing in `sessionStorage` (gone when the tab closes); the phone stores it in `localStorage` and strips the fragment from the URL after reading it.
 
@@ -50,7 +51,7 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 
 ## Conventions
 
-- **Language:** UI text is German with umlauts. Code comments and Rust strings are German written in ASCII (`ae`/`oe`/`ue`).
+- **Language:** UI text goes through i18n, never hard-coded: add the key to every `web/i18n/*.json` (tests check that all languages have the same keys and that every key used in HTML/JS exists). A new language needs its JSON file, an entry in the `ASSETS` table and in `LANGUAGES` in `i18n.js`. The README is English. Code comments and Rust strings are German written in ASCII (`ae`/`oe`/`ue`).
 - **Rust:** no `unsafe`, no `unwrap()`/`expect()` outside tests; clippy and fmt must be clean.
 - **File size:** at most 600 lines per file.
 - **Comments:** never reference other files by name; they explain *why*.

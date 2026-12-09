@@ -31,6 +31,9 @@
 
 [hidden] { display: none !important; }
 
+/* Bis die Uebersetzung geladen ist, nichts zeigen (sonst blitzt Englisch auf). */
+[data-i18n-pending] main { visibility: hidden; }
+
 * { box-sizing: border-box; }
 
 body {

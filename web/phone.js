@@ -2,6 +2,7 @@
 
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
+import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // localStorage: Kopplung bleibt erhalten, solange der PC-Tab offen ist,
@@ -39,7 +40,8 @@ function showUnpaired() {
   $("paired").hidden = true;
 }
 
-function main() {
+async function main() {
+  await initI18n();
   const pairing = takePairingFromUrl() ?? parsePairing(localStorage.getItem(STORAGE_KEY));
   if (!pairing) {
     showUnpaired();
@@ -48,12 +50,12 @@ function main() {
 
   const channel = new Channel(pairing, deviceIdFrom(localStorage, DEVICE_KEY));
   attachPairedVisibility(channel);
-  attachStatus(channel, $("status"), "PC");
+  attachStatus(channel, $("status"), t("peerPc"));
   attachConversation(
     channel,
     // Ohne accept/capture bietet das Smartphone selbst Kamera, Galerie und Dateien an.
     { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
-    { autoCopy: false, peerName: "PC" },
+    { autoCopy: false, peerName: t("peerPc") },
   );
   setupPasteButton($("input"));
   $("unpair").addEventListener("click", () => {

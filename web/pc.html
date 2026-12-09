@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en" data-i18n-pending>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QR-Clip – PC</title>
+  <title data-i18n="titlePc">QR-Clip – PC</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/vendor/nacl-fast.min.js"></script>
@@ -14,34 +14,34 @@
   <main>
     <header>
       <h1>QR-Clip</h1>
-      <p id="status" class="status" data-kind="wait">Starte …</p>
+      <p id="status" class="status" data-kind="wait" data-i18n="starting">Starting …</p>
     </header>
 
     <section id="pairing" class="card pairing">
-      <p>Mit der Kamera-App des Smartphones scannen:</p>
-      <div id="qr" class="qr" role="img" aria-label="QR-Code zur Kopplung"></div>
-      <p id="address-hint" class="hint" hidden>Netzwerk des Smartphones wählen:</p>
+      <p data-i18n="scanHint">Scan with your phone's camera app:</p>
+      <div id="qr" class="qr" role="img" aria-label="QR code for pairing" data-i18n-aria-label="qrLabel"></div>
+      <p id="address-hint" class="hint" hidden data-i18n="addressHint">Choose the network your phone is on:</p>
       <select id="address" hidden></select>
       <details>
-        <summary>Link anzeigen</summary>
+        <summary data-i18n="showLink">Show link</summary>
         <code id="pair-link" class="pair-link"></code>
       </details>
     </section>
 
     <div class="toolbar when-paired" hidden>
-      <button id="toggle-qr" type="button" class="secondary">QR-Code ausblenden</button>
-      <button id="new-pairing" type="button" class="secondary">Neue Kopplung</button>
+      <button id="toggle-qr" type="button" class="secondary" data-i18n="hideQr">Hide QR code</button>
+      <button id="new-pairing" type="button" class="secondary" data-i18n="newPairing">New pairing</button>
     </div>
 
     <section class="card when-paired" hidden>
-      <label for="input">Text an das Smartphone senden</label>
-      <textarea id="input" rows="3" placeholder="Text eingeben … (Strg+Enter sendet)"></textarea>
+      <label for="input" data-i18n="sendToPhone">Send text to the phone</label>
+      <textarea id="input" rows="3" placeholder="Type a text … (Ctrl+Enter sends)" data-i18n-placeholder="placeholderPc"></textarea>
       <p id="error" class="error" role="alert"></p>
       <div class="toolbar">
         <input id="file-input" type="file" multiple hidden>
-        <span class="hint toolbar-hint">Dateien auch per Drag &amp; Drop oder Strg+V</span>
-        <button id="file" type="button" class="secondary">Datei</button>
-        <button id="send" type="button">Senden</button>
+        <span class="hint toolbar-hint" data-i18n="dropHint">Files also via drag &amp; drop or Ctrl+V</span>
+        <button id="file" type="button" class="secondary" data-i18n="file">File</button>
+        <button id="send" type="button" data-i18n="send">Send</button>
       </div>
     </section>
 

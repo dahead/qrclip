@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en" data-i18n-pending>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QR-Clip</title>
+  <title data-i18n="titlePhone">QR-Clip</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/vendor/nacl-fast.min.js"></script>
@@ -16,31 +16,31 @@
     </header>
 
     <section id="unpaired" class="card" hidden>
-      <p>Nicht gekoppelt. Bitte die QR-Clip-Seite am PC öffnen und den QR-Code mit der Kamera scannen.</p>
+      <p data-i18n="unpaired">Not paired. Open the QR-Clip page on your PC and scan the QR code with your camera.</p>
     </section>
 
     <div id="paired" class="stack" hidden>
-      <p id="status" class="status" data-kind="wait">Verbinde …</p>
+      <p id="status" class="status" data-kind="wait" data-i18n="connecting">Connecting …</p>
       <section class="card when-unpaired" hidden>
-        <p class="hint">Der PC ist gerade nicht verbunden. Ist die QR-Clip-Seite am PC noch geöffnet? Zeigt sie einen neuen QR-Code, diesen erneut scannen.</p>
+        <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the QR-Clip page still open on the PC? If it shows a new QR code, scan it again.</p>
       </section>
 
       <section class="card when-paired" hidden>
-        <label for="input">Text an den PC senden</label>
-        <textarea id="input" rows="6" placeholder="Text einfügen oder eingeben …"></textarea>
+        <label for="input" data-i18n="sendToPc">Send text to the PC</label>
+        <textarea id="input" rows="6" placeholder="Paste or type a text …" data-i18n-placeholder="placeholderPhone"></textarea>
         <p id="error" class="error" role="alert"></p>
         <div class="toolbar">
           <input id="file-input" type="file" multiple hidden>
-          <button id="paste" type="button" class="secondary" hidden>Einfügen</button>
-          <button id="file" type="button" class="secondary">Datei</button>
-          <button id="send" type="button">Senden</button>
+          <button id="paste" type="button" class="secondary" hidden data-i18n="paste">Paste</button>
+          <button id="file" type="button" class="secondary" data-i18n="file">File</button>
+          <button id="send" type="button" data-i18n="send">Send</button>
         </div>
       </section>
 
       <ul id="history" class="history" aria-live="polite"></ul>
 
       <div class="toolbar">
-        <button id="unpair" type="button" class="secondary">Kopplung trennen</button>
+        <button id="unpair" type="button" class="secondary" data-i18n="unpair">Unpair</button>
       </div>
     </div>
   </main>
