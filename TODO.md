@@ -34,6 +34,12 @@ they are never reassigned, so gaps appear when items are done or dropped.
       self-signed one shows a warning page on the phone, so plain HTTP stays the
       default in the LAN and these features appear only where the page runs on
       HTTPS.
+
+      An HTTPS setup should not use 256-bit elliptic curves for the certificate
+      or the key exchange: since December 2026 they are suspected to be
+      weakened (NSA lists only curves of 384 bits or more, Chrome stops trusting
+      certificates on the most common 256-bit curve on 2027-03-15). The message
+      encryption is not affected, it is symmetric with the key from the QR code.
 - [ ] **6. Connection limit per IP address** in the server.
 - [ ] **11. Confirm the pairing with a short code:** both sides show 4 characters
       or emojis derived from the key and the device IDs, so it is visible
