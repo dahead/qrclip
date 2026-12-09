@@ -46,13 +46,14 @@ make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TO
 ```
 
 ```
-qrclip [--listen ADDR:PORT] [--public-url URL]
+qrclip [--listen ADDR:PORT] [--public-url URL] [--browser | --no-browser]
 ```
 
 | Option | Environment | Default | Purpose |
 |---|---|---|---|
 | `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code, e.g. behind a reverse proxy |
+| `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page in the browser at startup |
 
 If the page is opened via `localhost` on the server itself, it lets you pick
 one of the server's LAN addresses for the QR code.
@@ -65,7 +66,8 @@ install -m 644 deploy/qrclip.service /etc/systemd/system/qrclip.service
 systemctl daemon-reload && systemctl enable --now qrclip
 ```
 
-**Windows:** start `qrclip.exe` and allow it through the firewall when asked.
+**Windows:** double-click `qrclip.exe` and allow it through the firewall when
+asked. The PC page opens in the browser; close the console window to stop.
 
 **HTTPS with Caddy:**
 

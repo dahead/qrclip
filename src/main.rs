@@ -1,5 +1,6 @@
 mod assets;
 mod config;
+mod desktop;
 mod info;
 mod relay;
 mod ws;
@@ -25,6 +26,7 @@ async fn main() -> ExitCode {
         }
         Err(err) => {
             eprintln!("Fehler: {err}\n\n{}", config::USAGE);
+            desktop::pause_before_exit();
             return ExitCode::from(2);
         }
     };
@@ -33,6 +35,7 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("Fehler: {err}");
+            desktop::pause_before_exit();
             ExitCode::FAILURE
         }
     }
@@ -42,6 +45,9 @@ async fn run(config: Config) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     let port = listener.local_addr()?.port();
     print_start_banner(&config, port);
+    if config.open_browser {
+        desktop::open_browser(&browser_url(&config, port));
+    }
 
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
@@ -59,6 +65,20 @@ async fn run(config: Config) -> std::io::Result<()> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
+}
+
+/// Lauscht der Server auf allen Adressen oder nur lokal, ist localhost der
+/// sicherste Weg; die Seite bietet dann selbst die LAN-Adressen fuer den QR-Code an.
+fn browser_url(config: &Config, port: u16) -> String {
+    if let Some(url) = &config.public_url {
+        return url.clone();
+    }
+    let ip = config.listen.ip();
+    if ip.is_unspecified() || ip.is_loopback() {
+        format!("http://localhost:{port}")
+    } else {
+        format!("http://{}", std::net::SocketAddr::new(ip, port))
+    }
 }
 
 fn print_start_banner(config: &Config, port: u16) {

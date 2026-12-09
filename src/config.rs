@@ -7,7 +7,7 @@ pub const USAGE: &str = "\
 qrclip - Text per QR-Code-Kopplung vom Smartphone an den PC senden
 
 Aufruf:
-  qrclip [--listen ADRESSE:PORT] [--public-url URL]
+  qrclip [--listen ADRESSE:PORT] [--public-url URL] [--browser | --no-browser]
 
 Optionen:
   --listen ADRESSE:PORT   Adresse, auf der der Server lauscht (Standard: 0.0.0.0:8080)
@@ -16,6 +16,8 @@ Optionen:
                           (noetig hinter Reverse-Proxy; ohne Angabe wird sie aus
                           dem Browser bzw. den Netzwerkadressen ermittelt)
                           Umgebungsvariable: QRCLIP_PUBLIC_URL
+  --browser, --no-browser PC-Seite beim Start im Browser oeffnen oder nicht
+                          (Standard: unter Windows ja, sonst nein)
   -h, --help              Diese Hilfe anzeigen
 ";
 
@@ -23,6 +25,7 @@ Optionen:
 pub struct Config {
     pub listen: SocketAddr,
     pub public_url: Option<String>,
+    pub open_browser: bool,
 }
 
 #[derive(Debug)]
@@ -59,6 +62,9 @@ impl Config {
         let mut listen = std::env::var("QRCLIP_LISTEN").ok();
         let mut public_url = std::env::var("QRCLIP_PUBLIC_URL").ok();
 
+        // Unter Windows wird qrclip meist per Doppelklick gestartet, ohne Terminal davor.
+        let mut open_browser = cfg!(windows);
+
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -67,6 +73,8 @@ impl Config {
                 "--public-url" => {
                     public_url = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
                 }
+                "--browser" => open_browser = true,
+                "--no-browser" => open_browser = false,
                 _ => return Err(ConfigError::UnknownArgument(arg)),
             }
         }
@@ -80,7 +88,11 @@ impl Config {
             .map(normalize_public_url)
             .transpose()?;
 
-        Ok(Self { listen, public_url })
+        Ok(Self {
+            listen,
+            public_url,
+            open_browser,
+        })
     }
 }
 
