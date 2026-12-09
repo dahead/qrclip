@@ -1,6 +1,6 @@
 [package]
 name = "qrclip"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Text vom Smartphone per QR-Code-Kopplung Ende-zu-Ende-verschluesselt an den PC senden"
 license = "MIT"
