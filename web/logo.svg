@@ -2,14 +2,14 @@
   <title id="t">qrclip</title>
   <rect width="310" height="120" rx="24" fill="#18181b"/>
   <g fill="#fafafa">
-    <!-- Positionsmarken wie in einem QR-Code -->
+    <!-- Finder patterns as in a QR code -->
     <path fill-rule="evenodd" d="M20 20h30v30h-30z M26 26v18h18v-18z"/>
     <rect x="31" y="31" width="8" height="8" rx="1"/>
     <path fill-rule="evenodd" d="M70 20h30v30h-30z M76 26v18h18v-18z"/>
     <rect x="81" y="31" width="8" height="8" rx="1"/>
     <path fill-rule="evenodd" d="M20 70h30v30h-30z M26 76v18h18v-18z"/>
     <rect x="31" y="81" width="8" height="8" rx="1"/>
-    <!-- Datenmodule -->
+    <!-- Data modules -->
     <rect x="56" y="20" width="8" height="8" rx="1"/>
     <rect x="56" y="42" width="8" height="8" rx="1"/>
     <rect x="20" y="56" width="8" height="8" rx="1"/>
@@ -18,7 +18,7 @@
     <rect x="56" y="78" width="8" height="8" rx="1"/>
     <rect x="70" y="56" width="8" height="8" rx="1"/>
   </g>
-  <!-- Klemmbrett statt der vierten Ecke -->
+  <!-- A clipboard in place of the fourth corner -->
   <g fill="none" stroke="#22c55e" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
     <rect x="72.5" y="70.5" width="27" height="29" rx="4"/>
     <path d="M80 82h12 M80 90h8"/>

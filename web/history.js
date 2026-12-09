@@ -3,14 +3,13 @@
 
 import { isPreviewable } from "./codec.js";
 import { locale, t } from "./i18n.js";
+import { zipBlob } from "./zip.js";
 
 // Very long texts are shown truncated, since rendering megabytes in the
 // history makes the page sluggish. Copying always takes the whole text.
 const PREVIEW_CHARS = 10000;
 /** Horizontal finger travel that counts as a swipe rather than a tap. */
 const SWIPE_PX = 50;
-/** Browsers drop downloads that are started in the same instant. */
-const SAVE_ALL_GAP_MS = 300;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export function el(tag, className, text) {
@@ -55,6 +54,12 @@ function downloadIcon() {
   path.setAttribute("d", "M12 4v11m-4-4 4 4 4-4M5 20h14");
   svg.append(path);
   return svg;
+}
+
+function archiveName(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `qrclip ${day} ${pad(date.getHours())}.${pad(date.getMinutes())}.${pad(date.getSeconds())}.zip`;
 }
 
 export function formatSize(bytes) {
@@ -163,8 +168,9 @@ export class Card {
   #meta = el("div", "entry-meta");
   #info = el("span", "entry-info");
   #hasText = false;
-  #saveLinks = [];
+  #received = [];
   #saveAll = null;
+  #archiveUrl = null;
 
   /** direction: "in" for received, "out" for own entries. */
   constructor(direction) {
@@ -232,8 +238,9 @@ export class Card {
       save.setAttribute("aria-label", t("saveNamed", { name }));
       save.append(downloadIcon());
       line.append(save);
-      this.#saveLinks.push(save);
-      if (this.#saveLinks.length > 1) this.#offerSaveAll();
+      this.#received.push({ name, blob });
+      this.#forgetArchive();
+      if (this.#received.length > 1) this.#offerSaveAll();
     }
     part.append(line);
     this.#insert(part, index);
@@ -243,13 +250,27 @@ export class Card {
     if (this.#saveAll) return;
     this.#saveAll = el("button", "secondary", t("saveAll"));
     this.#saveAll.type = "button";
+    // One archive instead of one download per file: Safari cancels a running
+    // download as soon as the page starts the next one.
     this.#saveAll.addEventListener("click", async () => {
-      for (const link of [...this.#saveLinks]) {
+      this.#saveAll.disabled = true;
+      try {
+        this.#archiveUrl ??= URL.createObjectURL(await zipBlob(this.#received));
+        const link = el("a");
+        link.href = this.#archiveUrl;
+        link.download = archiveName(new Date());
         link.click();
-        await new Promise((resolve) => setTimeout(resolve, SAVE_ALL_GAP_MS));
+      } finally {
+        this.#saveAll.disabled = false;
       }
     });
     this.#info.after(this.#saveAll);
+  }
+
+  /** The archive is kept for repeated saves until another file arrives. */
+  #forgetArchive() {
+    if (this.#archiveUrl) URL.revokeObjectURL(this.#archiveUrl);
+    this.#archiveUrl = null;
   }
 
   #insert(part, index) {

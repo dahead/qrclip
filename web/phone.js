@@ -29,6 +29,8 @@ function setupPasteButton(input) {
   button.addEventListener("click", async () => {
     try {
       input.value = await navigator.clipboard.readText();
+      // Setting the value fires no event, and the field sizes itself on input.
+      input.dispatchEvent(new Event("input"));
     } catch {
       input.focus();
     }

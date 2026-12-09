@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/logo.svg" alt="qrclip" width="310"></p>
+<p align="center"><img src="web/logo.svg" alt="qrclip" width="310"></p>
 
 # qrclip
 

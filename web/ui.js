@@ -149,6 +149,14 @@ export function attachConversation(
     return { entry, label };
   };
 
+  // The field grows with its text up to the CSS max-height. The height is set
+  // through the CSSOM, which the CSP allows, unlike style attributes.
+  const fitInput = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
+  };
+  input.addEventListener("input", fitInput);
+
   // Reading and compressing takes a moment; prevent double submits.
   let busy = false;
   const exclusive = async (task) => {
@@ -189,6 +197,7 @@ export function attachConversation(
       refresh(sending);
       history.prepend(card.item);
       input.value = "";
+      fitInput();
       tray.clear();
     });
   };
