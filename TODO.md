@@ -2,6 +2,10 @@
 
 Ideen für spätere Erweiterungen, grob nach Nutzen sortiert.
 
+- [ ] **Alle Code-Kommentare auf Englisch:** Rust und JS, einschließlich
+      Doc-Kommentaren und Test-Namen/-Meldungen. Dabei die Konvention in
+      CLAUDE.md anpassen (bisher: Kommentare und Rust-Strings deutsch in ASCII).
+
 - [ ] **Anklopfen:** Scannt ein Smartphone eine volle Kopplung, zeigt es
       „Warte auf Freigabe am PC …“, und am PC erscheint „Weiteres Gerät möchte
       beitreten · Zulassen“. Ein Klick erhöht die Gruppe und lässt es herein,
