@@ -16,7 +16,11 @@ cargo test                                 # all tests
 cargo test relay::tests::rejects_full_room # single test
 cargo build --release --target x86_64-unknown-linux-musl  # static Linux binary (Proxmox LXC)
 cargo build --release --target x86_64-pc-windows-gnu      # qrclip.exe (needs mingw-w64)
+make dist                                  # check + release archives for DIST_TARGETS into dist/
+make publish                               # dist + tag v<Cargo.toml version> + Codeberg release (CODEBERG_TOKEN)
 ```
+
+Releases: bump `version` in `Cargo.toml` and commit first; the release script refuses a dirty tree or an existing tag on another commit. More platforms go into `DIST_TARGETS` in the Makefile (macOS/ARM via `cargo-zigbuild`, listed in `ZIGBUILD_TARGETS`).
 
 There is no JS build step, bundler or JS test suite. Web files are embedded at compile time, so **any change under `web/` requires rebuilding and restarting the server** to take effect.
 

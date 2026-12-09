@@ -35,11 +35,14 @@ The page is in English, or in German if that is the browser's language.
 
 ## Running the server
 
-qrclip is a single binary with the web UI built in.
+qrclip is a single binary with the web UI built in. Prebuilt archives for
+Linux (static) and Windows are on the
+[releases page](https://codeberg.org/dahead/QR-Clip/releases). To build yourself:
 
 ```sh
-cargo build --release --target x86_64-unknown-linux-musl   # static Linux binary
-cargo build --release --target x86_64-pc-windows-gnu       # qrclip.exe (needs mingw-w64)
+make build     # release build for this machine: target/release/qrclip
+make dist      # dist/: static Linux tar.gz and Windows zip (needs mingw-w64)
+make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TOKEN)
 ```
 
 ```
