@@ -17,13 +17,15 @@
 
     <section id="unpaired" class="card" hidden>
       <p id="unpaired-reason" hidden></p>
-      <p data-i18n="unpaired">Not paired. Open the QR-Clip page on your PC and scan the QR code with your camera.</p>
+      <p data-i18n="unpaired">Not paired. Open the QR-Clip page on your PC and scan its QR code.</p>
+      <div id="scan-unpaired" class="scan"></div>
     </section>
 
     <div id="paired" class="stack" hidden>
       <p id="status" class="status" data-kind="wait" data-i18n="connecting">Connecting …</p>
       <section class="card when-unpaired" hidden>
         <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the QR-Clip page still open on the PC? If it shows a new QR code, scan it again.</p>
+        <div id="scan-away" class="scan"></div>
       </section>
 
       <section class="card when-paired" hidden>

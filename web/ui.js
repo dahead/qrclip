@@ -1,6 +1,7 @@
 // UI building blocks shared by the PC and phone pages.
 
 import { MAX_BYTES, TooLargeError, isPreviewable } from "./codec.js";
+import { confirmInPlace } from "./confirm.js";
 import { Card, copyText, el, formatSize } from "./history.js";
 import { t } from "./i18n.js";
 
@@ -125,14 +126,20 @@ export function attachConversation(
     clearButton.hidden = cards.size === 0;
   };
 
-  const requestDelete = (card) => {
-    if (unfinished.has(cards.get(card)) && !confirm(t("deleteUndeliveredConfirm"))) return;
-    drop(card);
+  /** Deleting asks only if it stops something that is still on its way. */
+  const deleteQuestion = (card) => (unfinished.has(cards.get(card)) ? t("deleteUndeliveredConfirm") : null);
+
+  /** Names what would be lost, so the question is short when nothing is. */
+  const clearQuestion = () => {
+    const undelivered = unfinished.size > 0;
+    const unsaved = [...cards.keys()].some((card) => card.hasUnsavedFiles);
+    if (undelivered && unsaved) return t("clearHistoryConfirmBoth");
+    if (undelivered) return t("clearHistoryConfirmPending");
+    if (unsaved) return t("clearHistoryConfirmUnsaved");
+    return t("clearHistoryConfirm");
   };
 
-  clearButton.addEventListener("click", () => {
-    const question = unfinished.size > 0 ? t("clearHistoryConfirmPending") : t("clearHistoryConfirm");
-    if (!confirm(question)) return;
+  confirmInPlace(clearButton, clearQuestion, () => {
     for (const card of [...cards.keys()]) drop(card);
   });
 
@@ -167,7 +174,7 @@ export function attachConversation(
     const key = `${from} ${group.id}`;
     let entry = incoming.get(key);
     if (!entry || (isText && entry.card.hasText)) {
-      const card = new Card("in", () => requestDelete(card));
+      const card = new Card("in", () => deleteQuestion(card), () => drop(card));
       entry = { card, received: 0, copied: false };
       incoming.set(key, entry);
       show(card);
@@ -218,7 +225,7 @@ export function attachConversation(
         error.textContent = t("textTooLong", { mb: MAX_MB });
         return;
       }
-      const card = new Card("out", () => requestDelete(card));
+      const card = new Card("out", () => deleteQuestion(card), () => drop(card));
       if (text) card.addText(text, 0);
       files.forEach((file, i) => card.addFile({ name: file.name, type: file.type, blob: file }, i + 1));
       // Rough sizes are enough to weigh the progress of each message.

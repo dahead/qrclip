@@ -38,16 +38,19 @@ static ASSETS: &[Asset] = &[
     asset!("codec.js", JS),
     asset!("transfer.js", JS),
     asset!("channel.js", JS),
+    asset!("confirm.js", JS),
     asset!("i18n.js", JS),
     asset!("i18n/en.json", JSON),
     asset!("i18n/de.json", JSON),
     asset!("zip.js", JS),
     asset!("history.js", JS),
+    asset!("scan.js", JS),
     asset!("ui.js", JS),
     asset!("pc.js", JS),
     asset!("phone.js", JS),
     asset!("vendor/nacl-fast.min.js", JS),
     asset!("vendor/qrcode.js", JS),
+    asset!("vendor/jsQR.js", JS),
 ];
 
 fn serve(name: &str) -> Response {

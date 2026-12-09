@@ -61,9 +61,9 @@ async fn run(config: Config) -> std::io::Result<()> {
     // A configured public address replaces everything the LAN could offer.
     let announcement = match config.public_url {
         Some(_) => None,
-        None => Announcement::start(config.listen.ip(), port),
+        None => Announcement::start(config.listen.ip(), port).map(Arc::new),
     };
-    print_start_banner(&config, port, announcement.as_ref());
+    print_start_banner(&config, port, announcement.as_deref());
     if config.open_browser {
         desktop::open_browser(&browser_url(&config, port));
     }
@@ -71,24 +71,23 @@ async fn run(config: Config) -> std::io::Result<()> {
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
         port,
-        announcement,
+        announcement: announcement.clone(),
     });
 
     let app = Router::new()
         .route("/", get(assets::pc_page))
         .route("/s", get(assets::phone_page))
         .route("/assets/{*name}", get(assets::file))
-        .route(
-            "/api/info",
-            get(info::handler).with_state(Arc::clone(&info_state)),
-        )
+        .route("/api/info", get(info::handler).with_state(info_state))
         .route("/ws/{room}", get(ws::handler).with_state(Relay::new()))
         .layer(middleware::from_fn(assets::security_headers));
 
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await;
-    if let Some(announcement) = Arc::into_inner(info_state).and_then(|state| state.announcement) {
+    // Open connections may still hold the page state, so the announcement is
+    // stopped through its own handle instead of waiting for them.
+    if let Some(announcement) = announcement {
         announcement.stop();
     }
     served

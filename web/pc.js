@@ -1,6 +1,7 @@
 // PC page: creates the pairing, shows it as a QR code and exchanges texts and files.
 
 import { Channel } from "./channel.js";
+import { confirmInPlace } from "./confirm.js";
 import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
 import { el } from "./history.js";
 import { initI18n, t } from "./i18n.js";
@@ -209,7 +210,7 @@ class Roster {
   #connected = new Set();
   onChange = () => {};
 
-  /** onRemove(device) runs once the user confirmed removing a phone. */
+  /** onRemove(device) runs once the user is sure about removing a phone. */
   constructor(channel, list, onRemove) {
     this.#list = list;
     this.#onRemove = onRemove;
@@ -235,7 +236,6 @@ class Roster {
   }
 
   #remove(device) {
-    if (!confirm(t("removeDeviceConfirm", { name: this.#label(device) }))) return;
     this.#numbers.delete(device);
     this.#connected.delete(device);
     this.#onRemove(device);
@@ -249,7 +249,12 @@ class Roster {
       state.dataset.kind = connected ? "ok" : "wait";
       const button = el("button", "secondary", t("removeDevice"));
       button.type = "button";
-      button.addEventListener("click", () => this.#remove(device));
+      button.title = t("removeDeviceHint", { name: this.#label(device) });
+      confirmInPlace(
+        button,
+        () => t("removeDeviceConfirm"),
+        () => this.#remove(device),
+      );
       const item = el("li", "device");
       item.append(el("span", "device-name", this.#label(device)), state, button);
       return item;
@@ -287,14 +292,15 @@ async function main() {
   });
   const qr = setupQrToggle(channel, size);
   setupAddDevice(channel, size, roster, qr);
-  $("new-pairing").addEventListener("click", async () => {
+  const endPairing = async () => {
     // Connected phones are told to forget the old key before it is replaced.
     await channel.end();
     sessionStorage.removeItem(STORAGE_KEY);
     sessionStorage.removeItem(CAPACITY_KEY);
     sessionStorage.removeItem(REMOVED_KEY);
     location.reload();
-  });
+  };
+  confirmInPlace($("new-pairing"), () => t("newPairingConfirm"), endPairing);
 
   const info = await fetchServerInfo();
   setupAddressChoice(candidateAddresses(info), pairing);

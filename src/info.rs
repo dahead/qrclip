@@ -35,7 +35,7 @@ pub struct LanEntry {
 pub struct InfoState {
     pub public_url: Option<String>,
     pub port: u16,
-    pub announcement: Option<Announcement>,
+    pub announcement: Option<Arc<Announcement>>,
 }
 
 pub struct LanAddress {

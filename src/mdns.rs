@@ -152,7 +152,7 @@ impl Announcement {
     }
 
     /// Tells the LAN that the name is gone, so nobody waits for its cache to expire.
-    pub fn stop(self) {
+    pub fn stop(&self) {
         if let Ok(done) = self.daemon.shutdown() {
             let _ = done.recv_timeout(STOP_TIMEOUT);
         }

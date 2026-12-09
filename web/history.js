@@ -2,6 +2,7 @@
 // plus the full-screen viewer for the images in them.
 
 import { isPreviewable } from "./codec.js";
+import { confirmInPlace } from "./confirm.js";
 import { locale, t } from "./i18n.js";
 import { zipBlob } from "./zip.js";
 
@@ -45,15 +46,50 @@ export async function copyText(text) {
   return ok;
 }
 
+const DOWNLOAD_PATH = "M12 4v11m-4-4 4 4 4-4M5 20h14";
+const CHECK_PATH = "M5 12.5l4.5 4.5L19 7";
+
 /** Built node by node: the CSP rules out inline styles, and the stroke should follow the text color. */
-function downloadIcon() {
+export function icon(pathData) {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", "M12 4v11m-4-4 4 4 4-4M5 20h14");
+  path.setAttribute("d", pathData);
   svg.append(path);
   return svg;
+}
+
+/**
+ * The save link of one received file. It remembers that it was used, so the
+ * user sees which files are safe and is warned only about the others. A click
+ * counts as saved: the page cannot learn whether the download was finished.
+ */
+class SaveLink {
+  element = el("a", "button secondary icon");
+  #saved = false;
+
+  constructor(url, name) {
+    this.element.href = url;
+    this.element.download = name;
+    this.element.title = t("save");
+    this.element.setAttribute("aria-label", t("saveNamed", { name }));
+    this.element.append(icon(DOWNLOAD_PATH));
+    this.element.addEventListener("click", () => this.markSaved());
+  }
+
+  get saved() {
+    return this.#saved;
+  }
+
+  /** The link keeps working, so a file can be saved again. */
+  markSaved() {
+    if (this.#saved) return;
+    this.#saved = true;
+    this.element.classList.add("saved");
+    this.element.title = t("saved");
+    this.element.replaceChildren(icon(CHECK_PATH));
+  }
 }
 
 function archiveName(date) {
@@ -170,22 +206,24 @@ export class Card {
   #delete = el("button", "secondary entry-delete", "×");
   #hasText = false;
   #received = [];
+  #saveLinks = [];
   #saveAll = null;
   #archiveUrl = null;
   #fileUrls = [];
   #disposed = false;
 
   /**
-   * direction: "in" for received, "out" for own entries. onDelete() runs when
-   * the user asks to delete the entry; the owner decides and calls dispose().
+   * direction: "in" for received, "out" for own entries. deleteQuestion()
+   * returns what to ask before deleting, or null if nothing would be lost;
+   * onDelete() runs once the user is sure, and the owner then calls dispose().
    */
-  constructor(direction, onDelete) {
+  constructor(direction, deleteQuestion, onDelete) {
     this.#incoming = direction === "in";
     this.item = el("li", `entry ${direction}`);
     this.#delete.type = "button";
     this.#delete.title = t("deleteEntry");
     this.#delete.setAttribute("aria-label", t("deleteEntry"));
-    this.#delete.addEventListener("click", onDelete);
+    confirmInPlace(this.#delete, deleteQuestion, onDelete);
     // Delete sits at the far left, away from the save and copy controls at
     // the right edge, so a thumb on a phone does not hit it by accident.
     this.#meta.append(this.#delete, this.#info);
@@ -203,11 +241,17 @@ export class Card {
     for (const url of this.#fileUrls) URL.revokeObjectURL(url);
     this.#fileUrls = [];
     this.#received = [];
+    this.#saveLinks = [];
     this.#forgetArchive();
   }
 
   get disposed() {
     return this.#disposed;
+  }
+
+  /** Received files that exist only on this page so far. */
+  get hasUnsavedFiles() {
+    return this.#saveLinks.some((link) => !link.saved);
   }
 
   /** A card holds one text at most, since it has a single Copy button. */
@@ -264,13 +308,9 @@ export class Card {
     const line = el("p", "entry-file");
     line.append(el("span", "entry-name", name), el("span", "entry-size", formatSize(blob.size)));
     if (this.#incoming) {
-      const save = el("a", "button secondary icon");
-      save.href = url;
-      save.download = name;
-      save.title = t("save");
-      save.setAttribute("aria-label", t("saveNamed", { name }));
-      save.append(downloadIcon());
-      line.append(save);
+      const save = new SaveLink(url, name);
+      this.#saveLinks.push(save);
+      line.append(save.element);
       this.#received.push({ name, blob });
       this.#forgetArchive();
       if (this.#received.length > 1) this.#offerSaveAll();
@@ -293,6 +333,7 @@ export class Card {
         link.href = this.#archiveUrl;
         link.download = archiveName(new Date());
         link.click();
+        for (const save of this.#saveLinks) save.markSaved();
       } finally {
         this.#saveAll.disabled = false;
       }

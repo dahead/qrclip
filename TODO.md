@@ -37,3 +37,10 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
+- [ ] **20. Keep the Send button while the other side is away:** today the
+      whole composer disappears when no device is connected, although messages
+      can already wait in the queue. Keep it and let the button itself say
+      "Send once connected" in the waiting color.
+- [ ] **21. Copy button shows what is on the clipboard:** the card whose text
+      was copied last keeps showing "Copied ✓" instead of for 1.5 s only. Fits
+      together with catching up on auto-copy (item 2).

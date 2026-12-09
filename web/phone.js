@@ -1,8 +1,11 @@
 // Phone page: takes the pairing from the scanned link and exchanges texts and files.
 
+import { confirmInPlace } from "./confirm.js";
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
+import { el, icon } from "./history.js";
 import { initI18n, t } from "./i18n.js";
+import { readQrCode } from "./scan.js";
 import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // localStorage: the pairing stays as long as the PC tab is open, so scanning
@@ -84,6 +87,90 @@ function setupPasteButton(input) {
   });
 }
 
+/** Why a photo did not lead to a pairing. */
+const ScanFailure = Object.freeze({
+  noCode: { explain: () => t("scanNoCode") },
+  foreignCode: { explain: () => t("scanForeignCode") },
+});
+
+/** Three finder squares and a few dots: reads as a QR code at icon size. */
+const QR_ICON_PATH = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h.01M19.5 15h.01M15 19.5h.01M19.5 19.5h.01";
+
+/** The link a QR-Clip code holds, or null for any other content. */
+function pairingLinkFrom(text) {
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  const web = url.protocol === "http:" || url.protocol === "https:";
+  return web && url.pathname.endsWith("/s") && parsePairing(url.hash.slice(1)) ? url : null;
+}
+
+/** Ends up where the camera app would have led, but stays in this tab. */
+function followPairingLink(url) {
+  if (url.origin === location.origin && url.pathname === location.pathname) {
+    // A changed fragment alone loads nothing, and the pairing is read on load.
+    location.hash = url.hash;
+    location.reload();
+  } else {
+    location.href = url.href;
+  }
+}
+
+/**
+ * A button that pairs from a photo of the PC's QR code, so nobody has to
+ * leave the browser for the camera app. It shows its own progress; only a
+ * failure needs the line below it.
+ */
+function setupScan(container, { primary }) {
+  const label = el("span", "", t("scanCode"));
+  const button = el("button", primary ? "with-icon" : "secondary with-icon");
+  button.type = "button";
+  button.append(icon(QR_ICON_PATH), label);
+  const input = el("input");
+  input.type = "file";
+  input.accept = "image/*";
+  // Opens the rear camera right away instead of the photo library.
+  input.capture = "environment";
+  input.hidden = true;
+  const failure = el("p", "error");
+  failure.setAttribute("role", "alert");
+
+  const scan = async (file) => {
+    let text;
+    try {
+      text = await readQrCode(file);
+    } catch {
+      return ScanFailure.noCode;
+    }
+    if (text === null) return ScanFailure.noCode;
+    const link = pairingLinkFrom(text);
+    if (!link) return ScanFailure.foreignCode;
+    followPairingLink(link);
+    return null;
+  };
+
+  button.addEventListener("click", () => input.click());
+  input.addEventListener("change", async () => {
+    const [file] = input.files;
+    // Reset so the same photo can be picked again.
+    input.value = "";
+    if (!file) return;
+    failure.textContent = "";
+    button.disabled = true;
+    label.textContent = t("scanReading");
+    const failed = await scan(file);
+    // On success the page is already on its way to the pairing.
+    if (!failed) return;
+    button.disabled = false;
+    label.textContent = t("scanCode");
+    failure.textContent = failed.explain();
+  });
+  container.append(button, input, failure);
+}
+
 function showUnpaired(reason) {
   const explanation = reason.explain();
   $("unpaired-reason").textContent = explanation ?? "";
@@ -94,6 +181,8 @@ function showUnpaired(reason) {
 
 async function main() {
   await initI18n();
+  setupScan($("scan-unpaired"), { primary: true });
+  setupScan($("scan-away"), { primary: false });
   const { pairing, unpaired } = loadPairing();
   if (!pairing) {
     showUnpaired(unpaired);
@@ -131,7 +220,11 @@ async function main() {
     { autoCopy: false, peerName: t("peerPc") },
   );
   setupPasteButton($("input"));
-  $("unpair").addEventListener("click", () => unpair(Unpaired.byUser));
+  confirmInPlace(
+    $("unpair"),
+    () => t("unpairConfirm"),
+    () => unpair(Unpaired.byUser),
+  );
 
   $("paired").hidden = false;
   channel.connect();
