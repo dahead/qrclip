@@ -13,11 +13,16 @@ const RETRY_MAX_MS = 10000;
 // Nach so langer Sperre ist die alte Verbindung oft tot, ohne dass der Browser
 // es schon gemerkt hat; dann lieber sofort neu verbinden.
 const STALE_AFTER_HIDDEN_MS = 30000;
+// Schliesscodes des Servers.
+const CLOSE_REPLACED = 4001;
+const CLOSE_ROOM_FULL = 4002;
 
 /**
  * Ereignisse:
- *  - "state" { online: bool }   Verbindung zum Server
- *  - "peers" { count: number }  Anzahl anderer Geraete in der Kopplung
+ *  - "state" { online, blocked } Verbindung zum Server; blocked ist null,
+ *                               "full" (Kopplung hat schon zwei Geraete) oder
+ *                               "replaced" (in einem anderen Tab geoeffnet)
+ *  - "peers" { count: number }  Gegenstelle verbunden (1) oder nicht (0)
  *  - "text"  { id, text }       empfangener Text (bereits bestaetigt)
  *  - "file"  { id, name, type, blob }  empfangene Datei (bereits bestaetigt)
  *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
@@ -26,11 +31,13 @@ const STALE_AFTER_HIDDEN_MS = 30000;
  */
 export class Channel extends EventTarget {
   #pairing;
+  #deviceId;
   #key;
   #ws = null;
   #retryMs = RETRY_MIN_MS;
   #retryTimer = null;
   #closed = false;
+  #blocked = null;
   #peers = 0;
   #hiddenAt = 0;
   #inbox = new Inbox();
@@ -39,9 +46,10 @@ export class Channel extends EventTarget {
     () => (this.#ws?.bufferedAmount ?? 0) > 0,
   );
 
-  constructor(pairing) {
+  constructor(pairing, deviceId) {
     super();
     this.#pairing = pairing;
+    this.#deviceId = deviceId;
     this.#key = keyBytesOf(pairing);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
@@ -56,18 +64,22 @@ export class Channel extends EventTarget {
   connect() {
     this.#closed = false;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}`);
+    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}`);
     this.#ws = ws;
     ws.onopen = () => {
       this.#retryMs = RETRY_MIN_MS;
-      this.#emit("state", { online: true });
+      this.#emitState(true);
     };
     ws.onmessage = (event) => this.#handleServerEvent(event.data);
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (this.#ws !== ws) return;
       this.#ws = null;
+      if (event.code === CLOSE_ROOM_FULL) this.#blocked = "full";
+      if (event.code === CLOSE_REPLACED) this.#blocked = "replaced";
       this.#lost();
-      this.#scheduleReconnect();
+      // Kein Wiederverbinden nach "ersetzt", sonst verdraengen sich zwei Tabs
+      // desselben Geraets endlos; erst wenn dieser Tab wieder sichtbar wird.
+      if (this.#blocked !== "replaced") this.#scheduleReconnect();
     };
   }
 
@@ -145,6 +157,11 @@ export class Channel extends EventTarget {
   }
 
   #setPeers(count) {
+    // Eine Teilnehmerzahl schickt der Server nur, wenn er uns aufgenommen hat.
+    if (this.#blocked && this.#ws) {
+      this.#blocked = null;
+      this.#emitState(true);
+    }
     this.#peers = count;
     this.#emit("peers", { count });
     // Neue oder zurueckgekehrte Gegenstelle: Unbestaetigtes kann verloren sein.
@@ -152,7 +169,7 @@ export class Channel extends EventTarget {
   }
 
   #lost() {
-    this.#emit("state", { online: false });
+    this.#emitState(false);
     this.#setPeers(0);
   }
 
@@ -175,6 +192,10 @@ export class Channel extends EventTarget {
     }
     clearTimeout(this.#retryTimer);
     this.connect();
+  }
+
+  #emitState(online) {
+    this.#emit("state", { online, blocked: this.#blocked });
   }
 
   #emit(type, detail) {

@@ -1,12 +1,13 @@
 // Smartphone-Seite: uebernimmt die Kopplung aus dem gescannten Link und tauscht Texte und Dateien aus.
 
 import { Channel } from "./channel.js";
-import { formatPairing, parsePairing } from "./crypto.js";
+import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
 import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // localStorage: Kopplung bleibt erhalten, solange der PC-Tab offen ist,
 // so muss nur beim ersten Mal gescannt werden.
 const STORAGE_KEY = "qrclip.pairing";
+const DEVICE_KEY = "qrclip.device";
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,7 +46,7 @@ function main() {
     return;
   }
 
-  const channel = new Channel(pairing);
+  const channel = new Channel(pairing, deviceIdFrom(localStorage, DEVICE_KEY));
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), "PC");
   attachConversation(

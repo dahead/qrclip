@@ -1,12 +1,13 @@
 // PC-Seite: erzeugt die Kopplung, zeigt sie als QR-Code und tauscht Texte und Dateien aus.
 
 import { Channel } from "./channel.js";
-import { formatPairing, newPairing, parsePairing } from "./crypto.js";
+import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
 import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // sessionStorage: Kopplung ueberlebt ein Neuladen, verschwindet aber mit dem Tab,
 // damit auf geteilten PCs kein Schluessel liegen bleibt.
 const STORAGE_KEY = "qrclip.pairing";
+const DEVICE_KEY = "qrclip.device";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const $ = (id) => document.getElementById(id);
@@ -69,7 +70,7 @@ function setupQrToggle(channel) {
 
 async function main() {
   const pairing = loadOrCreatePairing();
-  const channel = new Channel(pairing);
+  const channel = new Channel(pairing, deviceIdFrom(sessionStorage, DEVICE_KEY));
 
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), "Smartphone");

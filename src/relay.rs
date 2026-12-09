@@ -12,8 +12,9 @@ use tokio::sync::mpsc;
 
 /// Schutz gegen Speicherverbrauch durch massenhaft angelegte Raeume.
 const MAX_ROOMS: usize = 10_000;
-/// PC plus einige Smartphones; mehr ist fuer den Anwendungsfall nicht sinnvoll.
-const MAX_PEERS_PER_ROOM: usize = 8;
+/// Eine Kopplung verbindet genau zwei Geraete (PC und Smartphone). Nur so
+/// bedeutet die Empfangsbestaetigung der Gegenstelle wirklich "zugestellt".
+const MAX_PEERS_PER_ROOM: usize = 2;
 
 pub type PeerId = u64;
 pub type PeerSender = mpsc::Sender<Message>;
@@ -42,9 +43,19 @@ impl ServerEvent<'_> {
     }
 }
 
+struct Peer {
+    /// Zufaellige, vom Client gespeicherte Kennung. Verbindet sich dasselbe
+    /// Geraet neu, ersetzt es seine alte Verbindung, statt als drittes Geraet
+    /// abgewiesen zu werden (die alte faellt erst nach dem Leerlauf-Timeout weg).
+    device: String,
+    sender: PeerSender,
+}
+
+type Rooms = HashMap<String, HashMap<PeerId, Peer>>;
+
 #[derive(Default)]
 pub struct Relay {
-    rooms: Mutex<HashMap<String, HashMap<PeerId, PeerSender>>>,
+    rooms: Mutex<Rooms>,
     next_peer_id: AtomicU64,
 }
 
@@ -55,11 +66,13 @@ impl Relay {
 
     /// Ein vergiftetes Mutex entsteht nur durch Panik in einem anderen Thread;
     /// die Map bleibt dabei konsistent, daher wird sie weiterverwendet.
-    fn rooms(&self) -> MutexGuard<'_, HashMap<String, HashMap<PeerId, PeerSender>>> {
+    fn rooms(&self) -> MutexGuard<'_, Rooms> {
         self.rooms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn join(&self, room: &str, sender: PeerSender) -> Result<PeerId, JoinError> {
+    /// Nimmt ein Geraet in den Raum auf. Eine aeltere Verbindung desselben
+    /// Geraets wird entfernt; mit ihrem Sender endet auch ihre Sitzung.
+    pub fn join(&self, room: &str, device: &str, sender: PeerSender) -> Result<PeerId, JoinError> {
         let id = self.next_peer_id.fetch_add(1, Ordering::Relaxed);
         {
             let mut rooms = self.rooms();
@@ -69,26 +82,33 @@ impl Relay {
                 None if room_count >= MAX_ROOMS => return Err(JoinError::TooManyRooms),
                 None => rooms.entry(room.to_owned()).or_default(),
             };
+            peers.retain(|_, peer| peer.device != device);
             if peers.len() >= MAX_PEERS_PER_ROOM {
                 return Err(JoinError::RoomFull);
             }
-            peers.insert(id, sender);
+            let device = device.to_owned();
+            peers.insert(id, Peer { device, sender });
         }
         self.announce_peers(room);
         Ok(id)
     }
 
     pub fn leave(&self, room: &str, id: PeerId) {
-        {
+        let removed = {
             let mut rooms = self.rooms();
-            if let Some(peers) = rooms.get_mut(room) {
-                peers.remove(&id);
-                if peers.is_empty() {
-                    rooms.remove(room);
-                }
+            let Some(peers) = rooms.get_mut(room) else {
+                return;
+            };
+            let removed = peers.remove(&id).is_some();
+            if peers.is_empty() {
+                rooms.remove(room);
             }
+            removed
+        };
+        // Bereits ersetzte Verbindungen aendern die Teilnehmerzahl nicht.
+        if removed {
+            self.announce_peers(room);
         }
-        self.announce_peers(room);
     }
 
     /// Leitet Chiffretext an alle anderen Teilnehmer des Raums weiter.
@@ -109,7 +129,7 @@ impl Relay {
                 peers
                     .iter()
                     .filter(|(id, _)| **id != exclude)
-                    .map(|(id, s)| (*id, s.clone()))
+                    .map(|(id, peer)| (*id, peer.sender.clone()))
                     .collect()
             })
             .unwrap_or_default()
@@ -119,7 +139,7 @@ impl Relay {
         let peers: Vec<PeerSender> = self
             .rooms()
             .get(room)
-            .map(|p| p.values().cloned().collect())
+            .map(|p| p.values().map(|peer| peer.sender.clone()).collect())
             .unwrap_or_default();
         let count = peers.len().saturating_sub(1);
         if let Some(message) = (ServerEvent::Peers { count }).to_message() {
@@ -152,9 +172,9 @@ mod tests {
         let (tx_a, mut rx_a) = mpsc::channel(8);
         let (tx_b, mut rx_b) = mpsc::channel(8);
 
-        let a = relay.join("room", tx_a).expect("join a");
+        let a = relay.join("room", "dev-a", tx_a).expect("join a");
         assert_eq!(text_of(rx_a.recv().await), r#"{"type":"peers","count":0}"#);
-        let b = relay.join("room", tx_b).expect("join b");
+        let b = relay.join("room", "dev-b", tx_b).expect("join b");
         assert_eq!(text_of(rx_a.recv().await), r#"{"type":"peers","count":1}"#);
         assert_eq!(text_of(rx_b.recv().await), r#"{"type":"peers","count":1}"#);
 
@@ -171,12 +191,46 @@ mod tests {
     fn rejects_full_room() {
         let relay = Relay::new();
         let mut keep = Vec::new();
-        for _ in 0..MAX_PEERS_PER_ROOM {
+        for n in 0..MAX_PEERS_PER_ROOM {
             let (tx, rx) = mpsc::channel(64);
             keep.push(rx);
-            relay.join("r", tx).expect("join");
+            relay.join("r", &format!("dev-{n}"), tx).expect("join");
         }
         let (tx, _rx) = mpsc::channel(1);
-        assert_eq!(relay.join("r", tx), Err(JoinError::RoomFull));
+        assert_eq!(relay.join("r", "fremd", tx), Err(JoinError::RoomFull));
+    }
+
+    #[tokio::test]
+    async fn same_device_replaces_its_old_connection() {
+        let relay = Relay::new();
+        let (tx_pc, mut rx_pc) = mpsc::channel(8);
+        let (tx_old, mut rx_old) = mpsc::channel(8);
+        let (tx_new, mut rx_new) = mpsc::channel(8);
+
+        relay.join("r", "pc", tx_pc).expect("join pc");
+        let old = relay.join("r", "phone", tx_old).expect("join phone");
+        assert_eq!(
+            text_of(rx_old.recv().await),
+            r#"{"type":"peers","count":1}"#
+        );
+        let new = relay.join("r", "phone", tx_new).expect("rejoin phone");
+        assert_ne!(old, new);
+
+        // Alte Verbindung: Sender entfernt, ihre Sitzung endet.
+        assert!(rx_old.recv().await.is_none());
+        assert_eq!(
+            text_of(rx_new.recv().await),
+            r#"{"type":"peers","count":1}"#
+        );
+
+        // Spaetes Aufraeumen der alten Sitzung aendert nichts mehr.
+        while rx_pc.try_recv().is_ok() {}
+        relay.leave("r", old);
+        assert!(rx_pc.try_recv().is_err());
+        relay.forward("r", new, "abc");
+        assert_eq!(
+            text_of(rx_pc.recv().await),
+            r#"{"type":"msg","data":"abc"}"#
+        );
     }
 }

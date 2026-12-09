@@ -117,6 +117,21 @@ export function open(keyBytes, data) {
   }
 }
 
+const DEVICE_ID_BYTES = 16;
+
+/**
+ * Gespeicherte oder neue Geraete-ID. Damit erkennt der Server ein Geraet, das
+ * sich neu verbindet, und ersetzt dessen alte Verbindung, statt es als drittes
+ * Geraet abzuweisen.
+ */
+export function deviceIdFrom(storage, storageKey) {
+  const stored = storage.getItem(storageKey);
+  if (fromBase64Url(stored || "")?.length === DEVICE_ID_BYTES) return stored;
+  const id = toBase64Url(nacl.randomBytes(DEVICE_ID_BYTES));
+  storage.setItem(storageKey, id);
+  return id;
+}
+
 /** Kurze Zufalls-ID fuer Nachrichten (Empfangsbestaetigung, Duplikat-Erkennung). */
 export function randomId() {
   return toBase64Url(nacl.randomBytes(9));

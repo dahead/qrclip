@@ -286,14 +286,18 @@ function nameScreenshot(file) {
 /** Statusanzeige fuer Server-Verbindung und Gegenstelle. */
 export function attachStatus(channel, statusEl, peerName) {
   let online = false;
+  let blocked = null;
   let peers = 0;
   const render = () => {
-    if (!online) setStatus(statusEl, "Keine Verbindung zum Server – verbinde neu …", "error");
+    if (blocked === "full") setStatus(statusEl, "Diese Kopplung ist schon mit einem anderen Gerät belegt. Am PC „Neue Kopplung“ wählen und neu scannen.", "error");
+    else if (blocked === "replaced") setStatus(statusEl, "Diese Kopplung ist in einem anderen Fenster geöffnet. Zum Fortsetzen neu laden.", "error");
+    else if (!online) setStatus(statusEl, "Keine Verbindung zum Server – verbinde neu …", "error");
     else if (peers > 0) setStatus(statusEl, `${peerName} verbunden`, "ok");
     else setStatus(statusEl, `Warte auf ${peerName} …`, "wait");
   };
   channel.addEventListener("state", ({ detail }) => {
     online = detail.online;
+    blocked = detail.blocked;
     render();
   });
   channel.addEventListener("peers", ({ detail }) => {
