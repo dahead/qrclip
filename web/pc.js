@@ -141,12 +141,16 @@ async function main() {
 
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), t("peerPhone"));
-  const { sendFiles } = attachConversation(
+  const { addFiles } = attachConversation(
     channel,
-    { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
+    { input: $("input"), attachments: $("attachments"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
     { autoCopy: true, peerName: t("peerPhone"), senderName },
   );
-  attachFileDropAndPaste(sendFiles);
+  // Focus the text field, so Ctrl+Enter sends what was just dropped or pasted.
+  attachFileDropAndPaste((files) => {
+    addFiles(files);
+    $("input").focus();
+  });
   const qr = setupQrToggle(channel, () => state.capacity);
   setupAddDevice(channel, state, qr);
   $("new-pairing").addEventListener("click", () => {

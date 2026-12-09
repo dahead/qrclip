@@ -2,7 +2,7 @@
 // split into parts. Parts keep every WebSocket frame below the server limit,
 // so long texts get through without the server buffering large messages.
 
-/** Limit for text (UTF-8) and files, uncompressed. */
+/** Per text or file, uncompressed. Small because phones hold everything in memory. */
 export const MAX_BYTES = 20 * 1024 * 1024;
 /** Payload per part; encrypted and as base64 still well below 1 MiB. */
 export const PART_BYTES = 600 * 1024;
@@ -20,6 +20,9 @@ const PACKED_EXTENSIONS = /\.(jpe?g|png|gif|webp|heic|heif|avif|zip|gz|tgz|7z|ra
 /** Nobody needs longer names or types, and the header stays small. */
 const MAX_NAME_CHARS = 200;
 const MAX_TYPE_CHARS = 100;
+const MAX_GROUP_ID_CHARS = 64;
+/** More than anyone sends with one press; guards the receiver's bookkeeping. */
+const MAX_GROUP_SIZE = 1000;
 // Only these types are kept for received files; everything else (e.g. text/html
 // or SVG with scripts) is treated as a neutral binary file.
 const PREVIEW_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "image/avif", "image/bmp"]);
@@ -80,6 +83,21 @@ export function fileMeta(f) {
   const name = rawName.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, "_").trim().slice(0, MAX_NAME_CHARS);
   const type = typeof f.type === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(f.type) ? f.type.toLowerCase().slice(0, MAX_TYPE_CHARS) : "";
   return { name: name.replace(/^\.+/, "") || "file", type };
+}
+
+/**
+ * Place of a message among those sent together, from a header that may come
+ * from anyone. Returns { id, index, size }; without a valid group the message
+ * stands alone.
+ */
+export function groupSlot(g, messageId) {
+  const alone = { id: messageId, index: 0, size: 1 };
+  if (!g || typeof g !== "object") return alone;
+  const { id, i, n } = g;
+  if (typeof id !== "string" || id.length === 0 || id.length > MAX_GROUP_ID_CHARS) return alone;
+  if (!Number.isInteger(n) || n < 1 || n > MAX_GROUP_SIZE) return alone;
+  if (!Number.isInteger(i) || i < 0 || i >= n) return alone;
+  return { id, index: i, size: n };
 }
 
 /** Only harmless image types keep their MIME type. */

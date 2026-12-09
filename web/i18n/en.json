@@ -12,8 +12,8 @@
   "showQr": "Show QR code",
   "hideQr": "Hide QR code",
   "newPairing": "New pairing",
-  "sendToPhone": "Send text to the phone",
-  "sendToPc": "Send text to the PC",
+  "sendToPhone": "Send to the phone",
+  "sendToPc": "Send to the PC",
   "placeholderPc": "Type a text … (Ctrl+Enter sends)",
   "placeholderPhone": "Paste or type a text …",
   "dropHint": "Files also via drag & drop or Ctrl+V",
@@ -41,6 +41,8 @@
   "copied": "Copied ✓",
   "copyFailed": "Failed",
   "save": "Save",
+  "saveNamed": "Save {name}",
+  "saveAll": "Save all",
   "quoted": "“{name}”",
   "textTooLong": "Text is too long (at most {mb} MB).",
   "filesTooLarge": "Too large (at most {mb} MB): {files}",
@@ -52,5 +54,10 @@
   "entryDeliveredPartial": "delivered to {delivered} of {total} …",
   "entryReceivedFrom": "from {name}",
   "entryReceivedFromCopied": "from {name} – copied to clipboard ✓",
-  "phoneN": "phone {n}"
+  "phoneN": "phone {n}",
+  "close": "Close",
+  "previous": "Previous image",
+  "next": "Next image",
+  "entryReceiving": "receiving … {received} of {total}",
+  "removeAttachment": "Remove {name}"
 }

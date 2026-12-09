@@ -192,20 +192,43 @@ button.secondary:hover, a.button.secondary:hover { opacity: 1; color: var(--text
 }
 
 .entry-note { margin: 0; color: var(--faint); font-size: .75rem; }
-.entry-meta { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
-.entry-info { color: var(--faint); font-size: .75rem; }
+.entry-meta { display: flex; align-items: center; gap: .25rem; }
+.entry-info { color: var(--faint); font-size: .75rem; margin-right: auto; }
 .entry.out .entry-info::before { content: "↑ "; }
 .entry.in .entry-info::before { content: "↓ "; }
 .entry.out.delivered .entry-info { color: var(--muted); }
-.entry-meta button, .entry-meta a.button { font-size: .8125rem; }
+.entry-meta button, .entry-file a.button { font-size: .8125rem; }
+.entry-part + .entry-part { margin-top: .75rem; }
+.entry-parts { margin-bottom: .25rem; }
+.entry-file a.icon { flex: none; align-self: center; display: inline-flex; padding: .25rem; }
+.icon svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .toolbar-hint { margin-right: auto; }
 @media (hover: none) { .toolbar-hint { display: none; } }
 
 .entry-preview { display: block; max-width: 100%; max-height: 14rem; margin-bottom: .5rem; border-radius: 6px; }
-.entry-file { margin: 0 0 .25rem; display: flex; gap: .5rem; align-items: baseline; min-width: 0; }
+.entry-file { margin: 0; display: flex; gap: .5rem; align-items: baseline; min-width: 0; min-height: 1.75rem; }
 .entry-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .entry-size { color: var(--faint); font-size: .75rem; flex: none; }
+
+.enlargeable { cursor: zoom-in; }
+
+.attachments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
+.attachment { display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .25rem .25rem .25rem .5rem; background: var(--field); border-radius: 8px; }
+.attachment-thumb { width: 2.5rem; height: 2.5rem; object-fit: cover; border-radius: 4px; flex: none; }
+.attachment .entry-size { margin-right: auto; }
+.attachment button { flex: none; font-size: 1rem; line-height: 1; }
+
+/* [open], so the closed dialog keeps its display: none. */
+.viewer[open] { display: flex; align-items: center; justify-content: center; }
+.viewer { width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: .5rem; border: 0; background: transparent; cursor: zoom-out; }
+.viewer::backdrop { background: rgba(0, 0, 0, .88); }
+.viewer-image { max-width: 100%; max-height: 100%; object-fit: contain; }
+.viewer-control { position: fixed; font-size: 1.75rem; line-height: 1; color: #fff; background: rgba(0, 0, 0, .4); padding: .5rem .8rem; }
+.viewer-control:hover { color: #fff; background: rgba(0, 0, 0, .7); }
+.viewer-close { top: .5rem; right: .5rem; }
+.viewer-previous { left: .5rem; top: 50%; transform: translateY(-50%); }
+.viewer-next { right: .5rem; top: 50%; transform: translateY(-50%); }
 
 body.dragging main { outline: 2px dashed var(--muted); outline-offset: -.5rem; border-radius: var(--radius); }
 

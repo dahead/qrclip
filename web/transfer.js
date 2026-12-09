@@ -2,7 +2,7 @@
 // server's queue for the receiver overflows and drops messages), the inbox
 // reassembles them.
 
-import { MAX_BYTES, MAX_PARTS, concatBytes, fileMeta } from "./codec.js";
+import { MAX_BYTES, MAX_PARTS, concatBytes, fileMeta, groupSlot } from "./codec.js";
 
 /** Unacknowledged parts at a time; small enough for the server's queue. */
 const WINDOW = 4;
@@ -39,9 +39,13 @@ export class Outbox {
     this.#busy = busy;
   }
 
-  /** file = { name, type } for files, otherwise null; travels in the first part's header. */
-  add(id, z, parts, file = null) {
-    const msg = { id, z, parts, file, targets: null };
+  /**
+   * file = { name, type } for files, otherwise null; group = { id, i, n } is
+   * the message's place among those sent together. Both travel in the first
+   * part's header.
+   */
+  add(id, z, parts, { file = null, group = null } = {}) {
+    const msg = { id, z, parts, file, group, targets: null };
     this.#assignTargets(msg);
     this.#queue.push(msg);
     this.pump();
@@ -100,6 +104,7 @@ export class Outbox {
           if (target.sent.has(i) || target.acked.has(i)) continue;
           const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
           if (i === 0 && msg.file) header.f = msg.file;
+          if (i === 0 && msg.group) header.g = msg.group;
           if (!this.#send(device, header, msg.parts[i])) {
             this.#arm(false);
             return;
@@ -153,7 +158,8 @@ export class Inbox {
   /**
    * Returns { done: true, message } for the last missing part, { done: true }
    * for messages already complete (the sender missed the "done"), otherwise
-   * { done: false }. message.file is { name, type } for files, otherwise null.
+   * { done: false }. message.file is { name, type } for files, otherwise null;
+   * message.group is { id, index, size }.
    */
   accept(header, body) {
     const { id, i, n, z } = header;
@@ -168,12 +174,15 @@ export class Inbox {
       if (this.#incomplete.size >= MAX_INCOMPLETE) {
         this.#incomplete.delete(this.#incomplete.keys().next().value);
       }
-      entry = { n, z, parts: new Array(n), have: 0, size: 0, file: null };
+      entry = { n, z, parts: new Array(n), have: 0, size: 0, file: null, group: null };
       this.#incomplete.set(id, entry);
     }
     if (entry.n !== n || entry.z !== z || entry.parts[i]) return partial;
     entry.parts[i] = body.slice();
-    if (i === 0) entry.file = fileMeta(header.f);
+    if (i === 0) {
+      entry.file = fileMeta(header.f);
+      entry.group = groupSlot(header.g, id);
+    }
     entry.have++;
     entry.size += body.length;
     if (entry.size > MAX_BYTES) {
@@ -184,7 +193,7 @@ export class Inbox {
 
     this.#incomplete.delete(id);
     this.#remember(id);
-    return { done: true, message: { id, z, file: entry.file, bytes: concatBytes(entry.parts) } };
+    return { done: true, message: { id, z, file: entry.file, group: entry.group, bytes: concatBytes(entry.parts) } };
   }
 
   #remember(id) {

@@ -40,6 +40,7 @@ static ASSETS: &[Asset] = &[
     asset!("i18n.js", JS),
     asset!("i18n/en.json", JSON),
     asset!("i18n/de.json", JSON),
+    asset!("history.js", JS),
     asset!("ui.js", JS),
     asset!("pc.js", JS),
     asset!("phone.js", JS),

@@ -12,8 +12,8 @@
   "showQr": "QR-Code anzeigen",
   "hideQr": "QR-Code ausblenden",
   "newPairing": "Neue Kopplung",
-  "sendToPhone": "Text an das Smartphone senden",
-  "sendToPc": "Text an den PC senden",
+  "sendToPhone": "An das Smartphone senden",
+  "sendToPc": "An den PC senden",
   "placeholderPc": "Text eingeben … (Strg+Enter sendet)",
   "placeholderPhone": "Text einfügen oder eingeben …",
   "dropHint": "Dateien auch per Drag & Drop oder Strg+V",
@@ -41,6 +41,8 @@
   "copied": "Kopiert ✓",
   "copyFailed": "Fehlgeschlagen",
   "save": "Speichern",
+  "saveNamed": "{name} speichern",
+  "saveAll": "Alle speichern",
   "quoted": "„{name}“",
   "textTooLong": "Text ist zu lang (höchstens {mb} MB).",
   "filesTooLarge": "Zu groß (höchstens {mb} MB): {files}",
@@ -52,5 +54,10 @@
   "entryDeliveredPartial": "angekommen bei {delivered} von {total} …",
   "entryReceivedFrom": "von {name}",
   "entryReceivedFromCopied": "von {name} – in Zwischenablage kopiert ✓",
-  "phoneN": "Smartphone {n}"
+  "phoneN": "Smartphone {n}",
+  "close": "Schließen",
+  "previous": "Vorheriges Bild",
+  "next": "Nächstes Bild",
+  "entryReceiving": "wird empfangen … {received} von {total}",
+  "removeAttachment": "{name} entfernen"
 }

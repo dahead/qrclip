@@ -26,9 +26,10 @@
       </section>
 
       <section class="card when-paired" hidden>
-        <label for="input" data-i18n="sendToPc">Send text to the PC</label>
+        <label for="input" data-i18n="sendToPc">Send to the PC</label>
         <textarea id="input" rows="6" placeholder="Paste or type a text …" data-i18n-placeholder="placeholderPhone"></textarea>
-        <p id="error" class="error" role="alert"></p>
+        <ul id="attachments" class="attachments" hidden></ul>
+      <p id="error" class="error" role="alert"></p>
         <div class="toolbar">
           <input id="file-input" type="file" multiple hidden>
           <button id="paste" type="button" class="secondary" hidden data-i18n="paste">Paste</button>

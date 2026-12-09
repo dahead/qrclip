@@ -54,7 +54,7 @@ async function main() {
   attachConversation(
     channel,
     // Without accept/capture the phone offers camera, gallery and files on its own.
-    { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
+    { input: $("input"), attachments: $("attachments"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
     { autoCopy: false, peerName: t("peerPc") },
   );
   setupPasteButton($("input"));
