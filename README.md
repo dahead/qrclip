@@ -2,84 +2,67 @@
 
 # qrclip
 
-Text vom Smartphone an den PC senden, ohne Abtippen: Die PC-Seite zeigt einen
-QR-Code, das Smartphone scannt ihn mit der normalen Kamera-App und kann danach
-Texte schicken (auch in die Gegenrichtung). Auf PC und Smartphone wird nichts
-installiert, beide nutzen nur den Browser.
+Move text and files between your phone and your PC without retyping, in
+both directions. Open the page on your PC, scan the QR code with your phone's
+camera, done. Nothing to install on either device: both just use the browser.
 
-## Ablauf
+![PC and phone, paired](docs/screenshot.png)
 
-1. Am PC `http://<server>:8080` öffnen → QR-Code erscheint.
-2. QR-Code mit der Smartphone-Kamera scannen, Link öffnen.
-3. Text einfügen, **Senden**.
-4. Am PC erscheint der Text; ist der Tab im Vordergrund, landet er direkt in
-   der Zwischenablage, sonst per **Kopieren**.
+## How to use
 
-Die Kopplung bleibt bestehen, solange der PC-Tab offen ist. Das Smartphone
-merkt sie sich, ein erneutes Scannen ist nicht nötig.
+1. On the PC, open `http://<server>:8080`. A QR code appears.
+2. Scan it with the phone's camera app and open the link.
+3. Type or paste a text (or pick a file) on either device and press **Senden**.
+4. It shows up on the other device. Copy it with **Kopieren**, or save the file.
+   The PC copies received text to the clipboard automatically while its tab
+   is in the foreground.
 
-## Sicherheit
+The pairing lasts as long as the PC tab stays open. The phone remembers it,
+so there is no need to scan again. Texts and files can be up to 20 MB. If the
+other device is offline for a moment (e.g. a locked phone), the message waits
+and is delivered once it is back, as long as the sender's page stays open.
 
-- Der QR-Code enthält Sitzungs-ID und 256-Bit-Schlüssel. Der Schlüssel steht
-  im URL-Fragment (`#…`) und wird vom Browser nie an den Server geschickt.
-- Texte werden im Browser mit NaCl secretbox (XSalsa20-Poly1305, tweetnacl)
-  verschlüsselt. Der Server leitet nur Chiffretext weiter, speichert nichts
-  und protokolliert keine Inhalte.
-- Manipulierte oder fremde Nachrichten scheitern an der Authentifizierung und
-  werden verworfen; wiederholt eingespielte Nachrichten werden erkannt.
-- Strikte Content-Security-Policy: nur eigene, eingebettete Skripte.
-- Grenze: Über reines `http://` könnte jemand im selben Netz die ausgelieferte
-  Seite manipulieren. Für den Einsatz außerhalb eines vertrauenswürdigen
-  Netzes einen HTTPS-Reverse-Proxy vorschalten.
+## Security
 
-## Bauen
+- End-to-end encrypted in the browser (NaCl secretbox). The key is only in
+  the QR code and never reaches the server; the server relays ciphertext,
+  stores nothing and logs no content.
+- Each pairing connects exactly one PC with one phone.
+- On plain `http://`, someone on the same network could tamper with the page
+  itself. Outside a trusted network, put qrclip behind HTTPS (see below).
+
+## Running the server
+
+qrclip is a single binary with the web UI built in.
 
 ```sh
-cargo build --release --target x86_64-unknown-linux-musl   # statisch, läuft auf jedem Linux
-cargo build --release --target x86_64-pc-windows-gnu       # qrclip.exe (benötigt mingw-w64)
+cargo build --release --target x86_64-unknown-linux-musl   # static Linux binary
+cargo build --release --target x86_64-pc-windows-gnu       # qrclip.exe (needs mingw-w64)
 ```
 
-Die Weboberfläche ist in die Programmdatei eingebettet; es gibt nur diese eine Datei.
-
-## Aufruf
-
 ```
-qrclip [--listen ADRESSE:PORT] [--public-url URL]
+qrclip [--listen ADDR:PORT] [--public-url URL]
 ```
 
-| Option | Umgebungsvariable | Standard | Zweck |
+| Option | Environment | Default | Purpose |
 |---|---|---|---|
-| `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Lauschadresse |
-| `--public-url` | `QRCLIP_PUBLIC_URL` | – | Adresse im QR-Code, z. B. hinter Reverse-Proxy |
+| `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Address to listen on |
+| `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code, e.g. behind a reverse proxy |
 
-Ohne `--public-url` nimmt der QR-Code die Adresse, unter der die PC-Seite
-geöffnet wurde. Wird sie am Server selbst über `localhost` geöffnet, bietet
-die Seite die LAN-Adressen des Servers zur Auswahl an.
+If the page is opened via `localhost` on the server itself, it lets you pick
+one of the server's LAN addresses for the QR code.
 
-## Betrieb
-
-### Linux / Proxmox-LXC
+**Linux (systemd):**
 
 ```sh
 install -m 755 qrclip /usr/local/bin/qrclip
 install -m 644 deploy/qrclip.service /etc/systemd/system/qrclip.service
-systemctl daemon-reload
-systemctl enable --now qrclip
+systemctl daemon-reload && systemctl enable --now qrclip
 ```
 
-### Windows
+**Windows:** start `qrclip.exe` and allow it through the firewall when asked.
 
-`qrclip.exe` starten (Doppelklick oder Konsole). Beim ersten Start fragt die
-Windows-Firewall nach der Freigabe; alternativ als Administrator:
-
-```powershell
-New-NetFirewallRule -DisplayName "qrclip" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow
-```
-
-Für Dauerbetrieb eine Aufgabe in der Aufgabenplanung mit Trigger „Beim
-Systemstart“ anlegen.
-
-### HTTPS mit Caddy
+**HTTPS with Caddy:**
 
 ```
 qr.example.org {
@@ -87,16 +70,13 @@ qr.example.org {
 }
 ```
 
-qrclip dann mit `--listen 127.0.0.1:8080 --public-url https://qr.example.org`
-starten. Über HTTPS funktionieren zusätzlich der **Einfügen**-Button am
-Smartphone und das automatische Kopieren am PC zuverlässiger.
+Start qrclip with `--listen 127.0.0.1:8080 --public-url https://qr.example.org`.
+Over HTTPS, the phone's **Einfügen** (paste) button and automatic copying on
+the PC work more reliably.
 
-## Hinweise
+## Troubleshooting
 
-- Smartphone und Server müssen sich erreichen können. Gäste-WLANs isolieren
-  Geräte oft voneinander (Client Isolation).
-- Maximale Textlänge: 20 MB. Lange Texte werden komprimiert und in Teilen
-  übertragen, der Sender sieht den Fortschritt.
-- Ist die Gegenstelle gerade nicht verbunden (z. B. Smartphone gesperrt),
-  wartet der Text und wird zugestellt, sobald sie wieder da ist – solange die
-  Seite des Senders geöffnet bleibt.
+- The phone must be able to reach the server. Guest Wi-Fi networks often
+  isolate devices from each other.
+- The PC page says the phone is not connected: open the link on the phone
+  again or scan the QR code once more.
