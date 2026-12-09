@@ -31,7 +31,7 @@
 
 [hidden] { display: none !important; }
 
-/* Bis die Uebersetzung geladen ist, nichts zeigen (sonst blitzt Englisch auf). */
+/* Show nothing until the strings are loaded, otherwise English flashes up. */
 [data-i18n-pending] main { visibility: hidden; }
 
 * { box-sizing: border-box; }
@@ -71,7 +71,6 @@ h1 {
   letter-spacing: -.01em;
 }
 
-/* Status als dezenter Punkt mit Text statt farbiger Schrift. */
 .status {
   margin: 0;
   display: inline-flex;
@@ -112,7 +111,7 @@ h1 {
 .pairing-intro p { color: var(--muted); font-size: .875rem; }
 .pairing > .pairing-note { color: var(--faint); font-size: .75rem; }
 
-/* Weisser Hintergrund auch im Dark Mode, sonst erkennen manche Kameras den Code schlecht. */
+/* White background even in dark mode, otherwise some cameras struggle to read the code. */
 .qr { width: min(15rem, 70vw); padding: .5rem; background: #fff; border-radius: 8px; }
 .qr svg { display: block; width: 100%; height: auto; }
 
@@ -208,10 +207,8 @@ button.secondary:hover, a.button.secondary:hover { opacity: 1; color: var(--text
 .entry-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .entry-size { color: var(--faint); font-size: .75rem; flex: none; }
 
-/* Hinweis beim Ziehen von Dateien ins Fenster. */
 body.dragging main { outline: 2px dashed var(--muted); outline-offset: -.5rem; border-radius: var(--radius); }
 
 .offscreen { position: fixed; top: -1000px; left: -1000px; opacity: 0; }
 
-/* Klein und unauffaellig, aber auffindbar: verraet, welche Version gerade laeuft. */
 .version { color: var(--faint); font-size: .75rem; text-align: center; }

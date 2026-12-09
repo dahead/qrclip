@@ -1,38 +1,37 @@
-// Verschluesselter Kanal zu den anderen Geraeten einer Kopplung ueber den
-// WebSocket-Relay. Verbindet sich selbststaendig neu (Smartphones trennen
-// Verbindungen beim Sperren des Bildschirms).
+// Encrypted channel to the other devices of a pairing via the WebSocket relay.
+// Reconnects on its own, because phones drop connections when the screen locks.
 
 import { decodeBytes, encodeFile, encodeText, fileBlob, splitParts } from "./codec.js";
 import { keyBytesOf, open, randomId, seal } from "./crypto.js";
 import { Inbox, Outbox } from "./transfer.js";
 
-// Muss unter dem Nachrichtenlimit des Servers (1 MiB) bleiben.
+// Must stay below the server's message limit (1 MiB).
 const MAX_FRAME_CHARS = 1000 * 1024;
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 10000;
-// Nach so langer Sperre ist die alte Verbindung oft tot, ohne dass der Browser
-// es schon gemerkt hat; dann lieber sofort neu verbinden.
+// After being hidden this long the old socket is often dead without the
+// browser having noticed, so reconnect right away.
 const STALE_AFTER_HIDDEN_MS = 30000;
-// Schliesscodes des Servers.
+// Server close codes.
 const CLOSE_REPLACED = 4001;
 const CLOSE_ROOM_FULL = 4002;
 
 /**
- * Der PC, der den QR-Code zeigt, verbindet sich als Gastgeber (host) und legt
- * die Gruppengroesse fest (capacity, einschliesslich ihm selbst). Der Server
- * leitet sternfoermig weiter: Smartphones erreichen nur den Gastgeber.
+ * The PC showing the QR code connects as host and sets the group size
+ * (capacity, including itself). The server relays as a star: phones reach
+ * only the host.
  *
- * Ereignisse:
- *  - "state" { online, blocked } Verbindung zum Server; blocked ist null,
- *                               "full" (Kopplung ist voll) oder
- *                               "replaced" (in einem anderen Tab geoeffnet)
- *  - "peers" { count, devices } erreichbare Geraete (Geraete-IDs)
- *  - "text"  { id, from, text }  empfangener Text (bereits bestaetigt)
- *  - "file"  { id, from, name, type, blob }  empfangene Datei (bereits bestaetigt)
- *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
- *  - "delivery" { id, delivered, total }  so viele Zielgeraete haben ihn vollstaendig
- *  - "ack"   { id }             eigener Text ist bei allen Zielgeraeten angekommen
- *  - "error" { file }           Empfangenes war nicht lesbar (file: war eine Datei)
+ * Events:
+ *  - "state" { online, blocked } server connection; blocked is null,
+ *                               "full" (pairing is full) or
+ *                               "replaced" (opened in another tab)
+ *  - "peers" { count, devices } reachable devices (device IDs)
+ *  - "text"  { id, from, text }  received text (already acknowledged)
+ *  - "file"  { id, from, name, type, blob }  received file (already acknowledged)
+ *  - "progress" { id, acked, total }  parts of an own text that arrived
+ *  - "delivery" { id, delivered, total }  how many targets have it completely
+ *  - "ack"   { id }             own text arrived at all targets
+ *  - "error" { file }           something received was unreadable (file: it was a file)
  */
 export class Channel extends EventTarget {
   #pairing;
@@ -86,8 +85,8 @@ export class Channel extends EventTarget {
       if (event.code === CLOSE_ROOM_FULL) this.#blocked = "full";
       if (event.code === CLOSE_REPLACED) this.#blocked = "replaced";
       this.#lost();
-      // Kein Wiederverbinden nach "ersetzt", sonst verdraengen sich zwei Tabs
-      // desselben Geraets endlos; erst wenn dieser Tab wieder sichtbar wird.
+      // No reconnect after "replaced", otherwise two tabs of one device evict
+      // each other forever; this tab reconnects once it becomes visible again.
       if (this.#blocked !== "replaced") this.#scheduleReconnect();
     };
   }
@@ -99,19 +98,18 @@ export class Channel extends EventTarget {
     this.#ws = null;
   }
 
-  /** Nur fuer den Gastgeber: so viele Geraete (mit ihm selbst) duerfen in die Kopplung. */
+  /** Host only: how many devices (including the host) may join the pairing. */
   setCapacity(capacity) {
     this.#capacity = capacity;
-    // Ohne Verbindung genuegt der Wert in der Adresse des naechsten Verbindungsaufbaus.
+    // While offline, the URL of the next connection carries the value.
     if (this.#ws?.readyState === WebSocket.OPEN) {
       this.#ws.send(JSON.stringify({ type: "capacity", n: capacity }));
     }
   }
 
   /**
-   * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen) und
-   * liefert die Nachrichten-ID. Ohne Gegenstelle wird er zurueckgehalten und
-   * gesendet, sobald sie verbunden ist. Wirft TooLargeError bei zu langem Text.
+   * Returns the message ID. Without a peer the text is held back and sent once
+   * one connects. Throws TooLargeError for texts that are too long.
    */
   async sendText(text) {
     const { z, bytes } = await encodeText(text);
@@ -120,7 +118,7 @@ export class Channel extends EventTarget {
     return id;
   }
 
-  /** Wie sendText, fuer eine Datei (File); Name und Typ reisen verschluesselt mit. */
+  /** Like sendText; name and type travel encrypted along with the file. */
   async sendFile(file) {
     const { z, bytes, file: meta } = await encodeFile(file);
     const id = randomId();
@@ -128,12 +126,11 @@ export class Channel extends EventTarget {
     return id;
   }
 
-  /** Verschickt verschluesselt an ein Geraet (Geraete-ID). */
   #send(header, body, to) {
     if (this.#ws?.readyState !== WebSocket.OPEN) return false;
     const frame = seal(this.#key, header, body);
-    // Teile sind so bemessen, dass das nie passiert; Schutz gegen stilles Verwerfen.
-    if (frame.length > MAX_FRAME_CHARS) throw new RangeError("Frame zu gross");
+    // Parts are sized so this never happens; guards against the server silently dropping it.
+    if (frame.length > MAX_FRAME_CHARS) throw new RangeError("frame too large");
     this.#ws.send(`${to}:${frame}`);
     return true;
   }
@@ -152,7 +149,7 @@ export class Channel extends EventTarget {
   }
 
   async #handlePayload(from, opened) {
-    // Nicht entschluesselbar = fremder oder manipulierter Inhalt: ignorieren.
+    // Undecryptable means foreign or tampered content: ignore it.
     const header = opened?.header;
     if (!header || typeof header.id !== "string") return;
     if (header.t === "ack") {
@@ -168,7 +165,7 @@ export class Channel extends EventTarget {
       return;
     }
     if (header.t !== "part" || !Number.isInteger(header.i)) return;
-    // Immer bestaetigen, auch Duplikate: die erste Bestaetigung kann verloren sein.
+    // Ack duplicates too: the first ack may have been lost.
     this.#send({ t: "ack", id: header.id, i: header.i }, undefined, from);
     const { done, message } = this.#inbox.accept(header, opened.body);
     if (done) this.#send({ t: "done", id: header.id }, undefined, from);
@@ -180,7 +177,7 @@ export class Channel extends EventTarget {
   }
 
   #setPeers(devices) {
-    // Eine Geraeteliste schickt der Server nur, wenn er uns aufgenommen hat.
+    // The server only sends a device list once it has let us in.
     if (this.#blocked && this.#ws) {
       this.#blocked = null;
       this.#emitState(true);
@@ -205,7 +202,7 @@ export class Channel extends EventTarget {
     if (this.#closed) return;
     if (this.#ws) {
       if (!force) return;
-      // Alte Verbindung verwerfen; ihr onclose wird ignoriert.
+      // Its onclose is ignored because #ws no longer points to it.
       const old = this.#ws;
       this.#ws = null;
       old.close();

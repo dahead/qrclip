@@ -1,28 +1,23 @@
 # TODO
 
-Ideen für spätere Erweiterungen, grob nach Nutzen sortiert.
+Ideas for later extensions, roughly sorted by benefit.
 
-- [ ] **Alle Code-Kommentare auf Englisch:** Rust und JS, einschließlich
-      Doc-Kommentaren und Test-Namen/-Meldungen. Dabei die Konvention in
-      CLAUDE.md anpassen (bisher: Kommentare und Rust-Strings deutsch in ASCII).
+- [ ] **Knock to join:** When a phone scans a full pairing, it shows
+      "Waiting for approval on the PC …", and the PC shows "Another device wants
+      to join · Allow". One click grows the group and lets it in, without anyone
+      having to pick "+ Add device" first. Deliberately without offline
+      delivery: messages only go to devices of the running session.
 
-- [ ] **Anklopfen:** Scannt ein Smartphone eine volle Kopplung, zeigt es
-      „Warte auf Freigabe am PC …“, und am PC erscheint „Weiteres Gerät möchte
-      beitreten · Zulassen“. Ein Klick erhöht die Gruppe und lässt es herein,
-      ohne dass vorher jemand „+ Gerät hinzufügen“ wählen muss. Bewusst ohne
-      Offline-Zustellung: Nachrichten gehen nur an Geräte der laufenden Sitzung.
-
-- [ ] **Auto-Kopieren nachholen:** Kommt ein Text an, während der PC-Tab im
-      Hintergrund ist, beim nächsten Fokus in die Zwischenablage legen. Dazu ein
-      Zähler im Tab-Titel, z. B. „(1) QR-Clip“.
-- [ ] **Strg+V am PC sendet direkt**, ohne vorher ins Eingabefeld zu klicken
-      (abschaltbar).
-- [ ] **Schlüsselwechsel:** neue Kopplung mit neuem Schlüssel, ohne dass das
-      Smartphone neu scannen muss (neuen Schlüssel über den bestehenden Kanal
-      übergeben).
-- [ ] **HTTPS direkt im Server** (rustls) oder Anleitung für einen
-      Reverse-Proxy. Damit gingen `navigator.clipboard` und eine installierbare
-      Web-App mit „Teilen → QR-Clip“ (Web Share Target) auf dem Smartphone.
-- [ ] **Verbindungslimit pro IP-Adresse** im Server.
-- [ ] **Wartende Texte abbrechen:** Button am Verlaufseintrag, um einen noch
-      nicht zugestellten Text aus der Warteschlange zu nehmen.
+- [ ] **Catch up on auto-copy:** If a text arrives while the PC tab is in the
+      background, put it on the clipboard at the next focus. Plus a counter in
+      the tab title, e.g. "(1) QR-Clip".
+- [ ] **Ctrl+V on the PC sends directly**, without clicking into the input
+      field first (can be turned off).
+- [ ] **Key rotation:** new pairing with a new key without the phone having to
+      scan again (hand the new key over the existing channel).
+- [ ] **HTTPS directly in the server** (rustls) or a guide for a reverse proxy.
+      That would enable `navigator.clipboard` and an installable web app with
+      "Share → QR-Clip" (Web Share Target) on the phone.
+- [ ] **Connection limit per IP address** in the server.
+- [ ] **Cancel pending texts:** a button on the history entry to take a text
+      that has not been delivered yet out of the queue.

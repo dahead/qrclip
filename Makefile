@@ -1,13 +1,13 @@
-# Build und Release von qrclip.
+# Build and release of qrclip.
 #
-#   make build     Release-Build fuer das eigene System (target/release/qrclip)
-#   make check     fmt, clippy und Tests
-#   make dist      Release-Archive fuer alle Ziele in DIST_TARGETS nach dist/
-#   make publish   dist bauen, Tag v$(VERSION) setzen und pushen, Release auf Codeberg anlegen
+#   make build     release build for this system (target/release/qrclip)
+#   make check     fmt, clippy and tests
+#   make dist      release archives for all targets in DIST_TARGETS into dist/
+#   make publish   build dist, set and push tag v$(VERSION), create the Codeberg release
 #
-# Weitere Plattformen: Ziel-Triple in DIST_TARGETS ergaenzen, z. B.
+# More platforms: add the target triple to DIST_TARGETS, e.g.
 #   make dist DIST_TARGETS="x86_64-unknown-linux-musl aarch64-apple-darwin"
-# Ziele ohne passenden Linker (macOS, ARM) baut cargo-zigbuild, siehe ZIGBUILD_TARGETS.
+# Targets without a matching linker (macOS, ARM) are built by cargo-zigbuild, see ZIGBUILD_TARGETS.
 
 NAME    := qrclip
 VERSION := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -16,7 +16,7 @@ DIST    := dist
 
 DIST_TARGETS ?= x86_64-unknown-linux-musl x86_64-pc-windows-gnu
 
-# Diese Ziele laufen ueber cargo-zigbuild, weil zig den Cross-Linker mitbringt.
+# zig brings its own cross linker.
 ZIGBUILD_TARGETS := aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin
 
 .PHONY: build check dist publish clean $(DIST_TARGETS)
@@ -34,10 +34,10 @@ dist: check
 	mkdir -p $(DIST)
 	$(MAKE) --no-print-directory $(DIST_TARGETS)
 	cd $(DIST) && sha256sum *.tar.gz *.zip 2>/dev/null > SHA256SUMS
-	@echo "Fertig:" && ls -l $(DIST)
+	@echo "Done:" && ls -l $(DIST)
 
-# Ein Archiv pro Ziel: qrclip-<version>-<target>.tar.gz bzw. .zip fuer Windows.
-# Das Archiv enthaelt einen Ordner, damit Entpacken nichts im Zielverzeichnis verstreut.
+# One archive per target: qrclip-<version>-<target>.tar.gz, or .zip for Windows.
+# It contains a folder, so unpacking does not scatter files in the target directory.
 $(DIST_TARGETS):
 	$(if $(filter $@,$(ZIGBUILD_TARGETS)),cargo zigbuild,cargo build) --release --locked --target $@
 	$(eval STAGE := $(DIST)/$(NAME)-$(VERSION)-$@)

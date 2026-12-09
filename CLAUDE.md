@@ -56,8 +56,8 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 
 ## Conventions
 
-- **Language:** UI text goes through i18n, never hard-coded: add the key to every `web/i18n/*.json` (tests check that all languages have the same keys and that every key used in HTML/JS exists). A new language needs its JSON file, an entry in the `ASSETS` table and in `LANGUAGES` in `i18n.js`. The README is English. Code comments and Rust strings are German written in ASCII (`ae`/`oe`/`ue`).
+- **Language:** UI text goes through i18n, never hard-coded: add the key to every `web/i18n/*.json` (tests check that all languages have the same keys and that every key used in HTML/JS exists). A new language needs its JSON file, an entry in the `ASSETS` table and in `LANGUAGES` in `i18n.js`. Everything else is English without exception: code, comments, identifiers, all strings outside the language packs (CLI output, error messages, tests), commit messages, tags, release notes, README, TODO and all other docs and scripts. The only non-English content is the translated language packs (`web/i18n/de.json` etc.).
 - **Rust:** no `unsafe`, no `unwrap()`/`expect()` outside tests; clippy and fmt must be clean.
 - **File size:** at most 600 lines per file.
-- **Comments:** never reference other files by name; they explain *why*.
+- **Comments:** only what the code cannot say itself (the *why*, constraints, non-obvious consequences); never restate the code, never reference other files by name.
 - **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The remote is `codeberg.org/dahead/QR-Clip` (private).

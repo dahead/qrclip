@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
-# Legt ein Release auf Codeberg (Forgejo-API) an und haengt die Archive an.
-# Aufruf: publish.sh <tag> <dist-verzeichnis>
-# Braucht CODEBERG_TOKEN mit Schreibrecht auf das Repo (Scope write:repository).
+# Creates a release on Codeberg (Forgejo API) and attaches the archives.
+# Usage: publish.sh <tag> <dist directory>
+# Needs CODEBERG_TOKEN with write access to the repo (scope write:repository).
 set -euo pipefail
 
-TAG=${1:?Tag fehlt}
-DIST=${2:?Dist-Verzeichnis fehlt}
+TAG=${1:?tag missing}
+DIST=${2:?dist directory missing}
 API=${CODEBERG_API:-https://codeberg.org/api/v1}
 REPO=${CODEBERG_REPO:-dahead/QR-Clip}
 
 if [[ -z ${CODEBERG_TOKEN:-} ]]; then
-    echo "CODEBERG_TOKEN ist nicht gesetzt (Codeberg: Einstellungen -> Anwendungen)." >&2
+    echo "CODEBERG_TOKEN is not set (Codeberg: Settings -> Applications)." >&2
     exit 1
 fi
 
-# Ein Release muss genau dem Stand entsprechen, aus dem die Archive gebaut wurden.
+# A release must match exactly the state the archives were built from.
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
-    echo "Arbeitsverzeichnis hat uncommittete Aenderungen, Abbruch." >&2
+    echo "Working tree has uncommitted changes, aborting." >&2
     exit 1
 fi
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     if [[ $(git rev-list -n1 "$TAG") != $(git rev-parse HEAD) ]]; then
-        echo "Tag $TAG existiert schon und zeigt nicht auf HEAD. Version in Cargo.toml erhoehen." >&2
+        echo "Tag $TAG already exists and does not point to HEAD. Bump the version in Cargo.toml." >&2
         exit 1
     fi
 else
@@ -32,7 +32,7 @@ git push origin HEAD "$TAG"
 
 auth=(-H "Authorization: token $CODEBERG_TOKEN")
 
-# Vorhandenes Release zum Tag wiederverwenden, damit ein abgebrochener Lauf wiederholbar ist.
+# Reuse an existing release for the tag, so an aborted run can be repeated.
 release_id=$(curl -fsS "${auth[@]}" "$API/repos/$REPO/releases/tags/$TAG" 2>/dev/null | jq -r '.id // empty' || true)
 if [[ -z $release_id ]]; then
     body=$(jq -n --arg tag "$TAG" '{tag_name: $tag, name: ("qrclip " + $tag), draft: false, prerelease: false}')
@@ -43,7 +43,7 @@ fi
 for file in "$DIST"/*.tar.gz "$DIST"/*.zip "$DIST"/SHA256SUMS; do
     [[ -f $file ]] || continue
     name=$(basename "$file")
-    echo "Lade $name hoch"
+    echo "Uploading $name"
     curl -fsS "${auth[@]}" -F "attachment=@$file" \
         "$API/repos/$REPO/releases/$release_id/assets?name=$name" >/dev/null
 done

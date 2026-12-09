@@ -1,26 +1,25 @@
-// Uebertragung in Teilen: Ausgang mit begrenzter Zahl unbestaetigter Teile
-// (sonst laeuft die Warteschlange des Servers fuer den Empfaenger ueber und er
-// verwirft Nachrichten) und Eingang, der Teile wieder zusammensetzt.
+// Transfer in parts: the outbox limits unacknowledged parts (otherwise the
+// server's queue for the receiver overflows and drops messages), the inbox
+// reassembles them.
 
 import { MAX_BYTES, MAX_PARTS, concatBytes, fileMeta } from "./codec.js";
 
-/** Gleichzeitig unbestaetigte Teile; klein genug fuer die Server-Warteschlange. */
+/** Unacknowledged parts at a time; small enough for the server's queue. */
 const WINDOW = 4;
-/** Ohne Fortschritt so lange warten, bis erneut gesendet wird. */
+/** How long to wait without progress before resending. */
 const RESEND_MS = 20000;
-/** Gleichzeitig halb empfangene Nachrichten; die aelteste wird verworfen. */
+/** Partly received messages at a time; the oldest is dropped. */
 const MAX_INCOMPLETE = 4;
 const SEEN_LIMIT = 200;
 
 /**
- * Haelt eigene Nachrichten, bis jedes Zielgeraet sie vollstaendig gemeldet hat
- * ("done"). Bestaetigte Teile ("ack") steuern nur das Sendefenster, das je
- * Geraet gilt (der Server puffert je Geraet): Laedt ein Empfaenger
- * zwischendurch neu, fehlen ihm bestaetigte Teile, und ohne "done" bekommt er
- * die ganze Nachricht erneut. Ziel sind alle Geraete, die in dieser Sitzung
- * schon da waren: ein Smartphone, dessen Bildschirm gerade gesperrt ist, bekommt
- * die Nachricht, sobald es mit derselben Geraete-ID zurueck ist, solange die
- * Seite des Senders offen bleibt.
+ * Keeps own messages until every target device reported them complete
+ * ("done"). Acked parts only drive the send window, which is per device
+ * (the server buffers per device): a receiver that reloads in between lacks
+ * acked parts, and without "done" it gets the whole message again. Targets are
+ * all devices seen in this session: a phone whose screen is locked right now
+ * gets the message once it is back with the same device ID, as long as the
+ * sender's page stays open.
  */
 export class Outbox {
   #queue = [];
@@ -31,16 +30,16 @@ export class Outbox {
   #timer = null;
 
   /**
-   * send(device, header, body) verschickt einen Teil an ein Geraet und liefert
-   * false, wenn gerade keine Verbindung besteht; busy() meldet, ob noch Daten
-   * im Socket-Puffer liegen.
+   * send(device, header, body) sends one part to one device and returns false
+   * while there is no connection; busy() tells whether data is still waiting
+   * in the socket buffer.
    */
   constructor(send, busy) {
     this.#send = send;
     this.#busy = busy;
   }
 
-  /** file = { name, type } bei Dateien, sonst null; reist im Kopf des ersten Teils mit. */
+  /** file = { name, type } for files, otherwise null; travels in the first part's header. */
   add(id, z, parts, file = null) {
     const msg = { id, z, parts, file, targets: null };
     this.#assignTargets(msg);
@@ -48,10 +47,7 @@ export class Outbox {
     this.pump();
   }
 
-  /**
-   * Erreichbare Geraete haben sich geaendert. Unbestaetigtes an sie geht erneut
-   * raus, denn ein zurueckgekehrtes Geraet kann Teile verloren haben.
-   */
+  /** Unacked parts go out again, since a returning device may have lost some. */
   setDevices(devices) {
     this.#devices = devices;
     for (const device of devices) this.#members.add(device);
@@ -62,7 +58,7 @@ export class Outbox {
     this.pump();
   }
 
-  /** Verbucht die Bestaetigung eines Teils; liefert den Fortschritt oder null. */
+  /** Returns the progress, or null. */
   ack(id, i, from) {
     const msg = this.#find(id);
     const target = msg?.targets?.get(from);
@@ -75,8 +71,8 @@ export class Outbox {
   }
 
   /**
-   * Ein Geraet hat die Nachricht vollstaendig. Liefert { id, delivered, total }
-   * oder null, wenn das schon bekannt war; delivered === total heisst: fertig.
+   * Returns { id, delivered, total }, or null if this was already known;
+   * delivered === total means finished.
    */
   done(id, from) {
     const msg = this.#find(id);
@@ -90,7 +86,6 @@ export class Outbox {
     return { id, delivered, total };
   }
 
-  /** Verschickt Teile der Reihe nach, solange das Fenster des jeweiligen Geraets es erlaubt. */
   pump() {
     for (const device of this.#devices) {
       const open = this.#queue
@@ -117,7 +112,7 @@ export class Outbox {
     this.#arm(this.#queue.length > 0);
   }
 
-  /** Ziele stehen fest, sobald es Teilnehmer gibt; vorher wartet die Nachricht. */
+  /** Targets are fixed once there are members; until then the message waits. */
   #assignTargets(msg) {
     if (msg.targets || this.#members.size === 0) return;
     msg.targets = new Map([...this.#members].map((d) => [d, { sent: new Set(), acked: new Set(), done: false }]));
@@ -127,14 +122,14 @@ export class Outbox {
     return this.#queue.find((m) => m.id === id);
   }
 
-  /** Startet die Wartezeit neu; jeder Fortschritt verschiebt das erneute Senden. */
+  /** Restarted on every progress, which postpones the resend. */
   #arm(active) {
     clearTimeout(this.#timer);
     this.#timer = active ? setTimeout(() => this.#onTimeout(), RESEND_MS) : null;
   }
 
   #onTimeout() {
-    // Langsame Leitung: Daten sind noch unterwegs, kein Grund zum Wiederholen.
+    // Slow line: data is still in flight, no reason to resend.
     if (this.#busy()) {
       this.#arm(true);
       return;
@@ -142,7 +137,7 @@ export class Outbox {
     for (const msg of this.#queue) {
       for (const target of msg.targets?.values() ?? []) {
         if (target.done) continue;
-        // Alles bestaetigt, aber nie vollstaendig gemeldet: Empfaenger hat Teile verloren.
+        // All acked but never reported complete: the receiver lost parts (e.g. reloaded).
         if (target.acked.size === msg.parts.length) target.acked.clear();
         target.sent.clear();
       }
@@ -156,17 +151,16 @@ export class Inbox {
   #seen = new Set();
 
   /**
-   * Nimmt einen Teil an. message.file ist { name, type } bei Dateien, sonst
-   * null. Liefert { done: true, message } beim letzten fehlenden
-   * Teil, { done: true } fuer bereits vollstaendige Nachrichten (der Sender hat
-   * das "done" nicht erhalten), sonst { done: false }.
+   * Returns { done: true, message } for the last missing part, { done: true }
+   * for messages already complete (the sender missed the "done"), otherwise
+   * { done: false }. message.file is { name, type } for files, otherwise null.
    */
   accept(header, body) {
     const { id, i, n, z } = header;
     const partial = { done: false };
     if (!Number.isInteger(n) || n < 1 || n > MAX_PARTS) return partial;
     if (!Number.isInteger(i) || i < 0 || i >= n || typeof z !== "boolean") return partial;
-    // Schutz gegen erneut eingespielte (Replay) oder doppelt zugestellte Nachrichten.
+    // Guards against replayed or duplicated messages.
     if (this.#seen.has(id)) return { done: true };
 
     let entry = this.#incomplete.get(id);

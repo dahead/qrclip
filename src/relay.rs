@@ -1,11 +1,9 @@
-//! Raum-Verwaltung des Relays: Ein Raum entspricht einer Kopplung (Sitzungs-ID).
-//! Der Server sieht nur die Sitzungs-ID und Chiffretext; der Schluessel bleibt
-//! im URL-Fragment der Clients.
+//! A room is one pairing (session ID). The server sees only the session ID and
+//! ciphertext; the key stays in the clients' URL fragment.
 //!
-//! Ein Raum ist ein Stern: Der Gastgeber (der PC, der den QR-Code zeigt) spricht
-//! mit allen, jedes andere Geraet nur mit dem Gastgeber. Die Geraete sehen sich
-//! untereinander nicht, und der Gastgeber allein bestimmt, wie viele Geraete
-//! beitreten duerfen. Standard ist eine strikte 1:1-Kopplung.
+//! A room is a star: the host (the PC showing the QR code) talks to everyone,
+//! every other device only to the host. Devices do not see each other, and only
+//! the host decides how many devices may join. The default is strict 1:1.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,11 +13,11 @@ use axum::extract::ws::Message;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
-/// Schutz gegen Speicherverbrauch durch massenhaft angelegte Raeume.
+/// Guards against memory exhaustion by mass-created rooms.
 const MAX_ROOMS: usize = 10_000;
-/// Gastgeber plus ein Geraet: die uebliche Kopplung von PC und Smartphone.
+/// Host plus one device: the usual pairing of PC and phone.
 pub const DEFAULT_CAPACITY: usize = 2;
-/// Obergrenze fuer Gruppen; mehr Geraete vervielfachen nur den Upload des PCs.
+/// More devices would only multiply the PC's upload.
 pub const MAX_CAPACITY: usize = 8;
 
 pub type PeerId = u64;
@@ -31,15 +29,19 @@ pub enum JoinError {
     RoomFull,
 }
 
-/// Nachrichten vom Server an die Clients.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ServerEvent<'a> {
-    /// Die fuer diesen Client erreichbaren Geraete (Geraete-IDs): beim
-    /// Gastgeber alle anderen, bei allen anderen nur der Gastgeber.
-    Peers { count: usize, devices: Vec<&'a str> },
-    /// Weitergeleiteter, fuer den Server unlesbarer Chiffretext.
-    Msg { from: &'a str, data: &'a str },
+    /// Device IDs this client can reach: for the host all others, for
+    /// everyone else just the host.
+    Peers {
+        count: usize,
+        devices: Vec<&'a str>,
+    },
+    Msg {
+        from: &'a str,
+        data: &'a str,
+    },
 }
 
 impl ServerEvent<'_> {
@@ -51,9 +53,9 @@ impl ServerEvent<'_> {
 }
 
 struct Peer {
-    /// Zufaellige, vom Client gespeicherte Kennung. Verbindet sich dasselbe
-    /// Geraet neu, ersetzt es seine alte Verbindung, statt als weiteres Geraet
-    /// abgewiesen zu werden (die alte faellt erst nach dem Leerlauf-Timeout weg).
+    /// Random ID stored by the client. A reconnecting device replaces its old
+    /// connection instead of being refused as another device (the old one
+    /// would only go away after the idle timeout).
     device: String,
     host: bool,
     sender: PeerSender,
@@ -61,8 +63,8 @@ struct Peer {
 
 struct Room {
     peers: HashMap<PeerId, Peer>,
-    /// Zaehlt den Gastgeber mit. Ein Platz bleibt fuer ihn frei, auch wenn er
-    /// gerade getrennt ist, damit er nach einem Neuladen wieder hineinkommt.
+    /// Counts the host. A seat stays free for the host even while it is
+    /// disconnected, so it gets back in after a reload.
     capacity: usize,
 }
 
@@ -82,7 +84,6 @@ impl Room {
         self.peers.values().filter(|peer| !peer.host).count()
     }
 
-    /// Geraete, mit denen `viewer` sprechen darf.
     fn visible_to<'a>(&'a self, viewer: &'a Peer) -> impl Iterator<Item = &'a Peer> {
         self.peers
             .values()
@@ -90,7 +91,6 @@ impl Room {
     }
 }
 
-/// Rolle beim Beitritt; nur der Gastgeber bringt eine Gruppengroesse mit.
 #[derive(Clone, Copy, Debug)]
 pub enum Role {
     Host { capacity: usize },
@@ -114,14 +114,14 @@ impl Relay {
         Arc::new(Self::default())
     }
 
-    /// Ein vergiftetes Mutex entsteht nur durch Panik in einem anderen Thread;
-    /// die Map bleibt dabei konsistent, daher wird sie weiterverwendet.
+    /// A poisoned mutex only results from a panic in another thread; the map
+    /// stays consistent, so it is used anyway.
     fn rooms(&self) -> MutexGuard<'_, Rooms> {
         self.rooms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Nimmt ein Geraet in den Raum auf. Eine aeltere Verbindung desselben
-    /// Geraets wird entfernt; mit ihrem Sender endet auch ihre Sitzung.
+    /// An older connection of the same device is removed; dropping its sender
+    /// ends its session.
     pub fn join(
         &self,
         room: &str,
@@ -141,7 +141,7 @@ impl Relay {
             entry.peers.retain(|_, peer| peer.device != device);
             let host = match role {
                 Role::Host { capacity } => {
-                    // Ein zweiter Gastgeber waere ein anderer PC mit demselben Code.
+                    // A second host would be another PC using the same code.
                     if entry.host().is_some() {
                         return Err(JoinError::RoomFull);
                     }
@@ -181,14 +181,13 @@ impl Relay {
             }
             removed
         };
-        // Bereits ersetzte Verbindungen aendern die Teilnehmerzahl nicht.
+        // Connections that were already replaced do not change the peer count.
         if removed {
             self.announce_peers(room);
         }
     }
 
-    /// Nur der Gastgeber darf die Gruppe vergroessern oder verkleinern;
-    /// bereits verbundene Geraete bleiben dabei drin.
+    /// Only the host may change it; devices already connected stay in.
     pub fn set_capacity(&self, room: &str, from: PeerId, capacity: usize) {
         let mut rooms = self.rooms();
         if let Some(entry) = rooms.get_mut(room)
@@ -198,8 +197,8 @@ impl Relay {
         }
     }
 
-    /// Leitet Chiffretext weiter: an `to`, falls angegeben und erreichbar,
-    /// sonst an alle fuer den Absender erreichbaren Geraete.
+    /// Sends to `to` if given and reachable, otherwise to every device the
+    /// sender can reach.
     pub fn forward(&self, room: &str, from: PeerId, to: Option<&str>, data: &str) {
         let targets: Vec<PeerSender>;
         let message;
@@ -226,12 +225,12 @@ impl Relay {
             return;
         };
         for sender in targets {
-            // Volle Warteschlange = Client haengt; Nachricht verwerfen statt blockieren.
+            // A full queue means the client is stuck; drop instead of blocking.
             let _ = sender.try_send(message.clone());
         }
     }
 
-    /// Jeder bekommt seine eigene Sicht: der Gastgeber alle, die anderen nur ihn.
+    /// Everyone gets their own view: the host sees all, the others only the host.
     fn announce_peers(&self, room: &str) {
         let views: Vec<(PeerSender, Option<Message>)> = self
             .rooms()
@@ -276,11 +275,11 @@ mod tests {
     fn text_of(msg: Option<Message>) -> String {
         match msg {
             Some(Message::Text(t)) => t.to_string(),
-            other => panic!("Textnachricht erwartet, erhalten: {other:?}"),
+            other => panic!("expected a text message, got: {other:?}"),
         }
     }
 
-    /// Letzte Geraeteliste, die ein Client bekommen hat (sortiert).
+    /// The last device list a client received, sorted.
     fn last_devices(rx: &mut mpsc::Receiver<Message>) -> Vec<String> {
         let mut last = None;
         while let Ok(Message::Text(t)) = rx.try_recv() {
@@ -289,7 +288,7 @@ mod tests {
                 last = Some(json);
             }
         }
-        let json = last.expect("keine Geraeteliste erhalten");
+        let json = last.expect("no device list received");
         let mut devices: Vec<String> = json["devices"]
             .as_array()
             .unwrap()
@@ -367,7 +366,7 @@ mod tests {
         let (tx, _rx_pc) = mpsc::channel(8);
         relay
             .join("r", "pc", HOST, tx)
-            .expect("host kommt immer hinein");
+            .expect("host always gets in");
         let (tx, _rx_pc2) = mpsc::channel(8);
         assert_eq!(relay.join("r", "pc2", HOST, tx), Err(JoinError::RoomFull));
     }
@@ -391,7 +390,7 @@ mod tests {
         let (tx, _rx_b) = mpsc::channel(8);
         relay
             .join("r", "b", Role::Guest, tx)
-            .expect("b nach Vergroesserung");
+            .expect("b after growing");
         let (tx, _rx) = mpsc::channel(8);
         assert_eq!(
             relay.join("r", "c", Role::Guest, tx),
@@ -415,7 +414,7 @@ mod tests {
         assert_eq!(last_devices(&mut rx_a), ["pc"]);
         assert_eq!(last_devices(&mut rx_b), ["pc"]);
 
-        // Ein Gast kann andere Gaeste nicht erreichen, auch nicht gezielt.
+        // A guest cannot reach other guests, not even when addressing them.
         relay.forward("r", a, Some("b"), "nope");
         relay.forward("r", a, None, "hi");
         assert_eq!(
@@ -424,11 +423,10 @@ mod tests {
         );
         assert!(rx_b.try_recv().is_err());
 
-        // Der Gastgeber kann gezielt einem Gast schreiben.
-        relay.forward("r", pc, Some("b"), "nur b");
+        relay.forward("r", pc, Some("b"), "only b");
         assert_eq!(
             text_of(rx_b.recv().await),
-            r#"{"type":"msg","from":"pc","data":"nur b"}"#
+            r#"{"type":"msg","from":"pc","data":"only b"}"#
         );
         assert!(rx_a.try_recv().is_err());
     }
@@ -450,11 +448,11 @@ mod tests {
             .expect("rejoin phone");
         assert_ne!(old, new);
 
-        // Alte Verbindung: Sender entfernt, ihre Sitzung endet.
+        // The old connection's sender is dropped, so its session ends.
         assert!(rx_old.recv().await.is_none());
         assert_eq!(last_devices(&mut rx_new), ["pc"]);
 
-        // Spaetes Aufraeumen der alten Sitzung aendert nichts mehr.
+        // A late cleanup of the old session changes nothing anymore.
         while rx_pc.try_recv().is_ok() {}
         relay.leave("r", old);
         assert!(rx_pc.try_recv().is_err());

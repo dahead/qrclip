@@ -1,14 +1,14 @@
-// Ende-zu-Ende-Verschluesselung mit NaCl secretbox (XSalsa20-Poly1305).
-// tweetnacl statt WebCrypto, weil crypto.subtle auf Smartphones nur ueber
-// HTTPS verfuegbar ist und der Server auch per http:// im LAN laufen soll.
-// crypto.getRandomValues (von tweetnacl genutzt) funktioniert auch ohne HTTPS.
+// End-to-end encryption with NaCl secretbox (XSalsa20-Poly1305).
+// tweetnacl instead of WebCrypto, because crypto.subtle is only available over
+// HTTPS and the server must also work via http:// in the LAN.
+// crypto.getRandomValues (used by tweetnacl) works without HTTPS.
 
 const nacl = window.nacl;
 
 const SID_BYTES = 16;
 const KEY_BYTES = nacl.secretbox.keyLength;
 const NONCE_BYTES = nacl.secretbox.nonceLength;
-// Kleine Bloecke, damit String.fromCharCode(...) bei langen Texten nicht den Stack sprengt.
+// Small chunks so String.fromCharCode(...) does not blow the stack on long texts.
 const CHUNK = 0x8000;
 
 function bytesToBase64(bytes) {
@@ -40,7 +40,7 @@ function fromBase64Url(str) {
   }
 }
 
-/** Neue Kopplung: Sitzungs-ID (sieht der Server) und Schluessel (sieht er nie). */
+/** The server sees the session ID, never the key. */
 export function newPairing() {
   return {
     sid: toBase64Url(nacl.randomBytes(SID_BYTES)),
@@ -48,7 +48,7 @@ export function newPairing() {
   };
 }
 
-/** Format im URL-Fragment: "<sid>.<key>". Liefert null bei ungueltigen Daten. */
+/** Format in the URL fragment: "<sid>.<key>". Returns null for invalid input. */
 export function parsePairing(text) {
   const parts = (text || "").split(".");
   if (parts.length !== 2) return null;
@@ -69,18 +69,18 @@ export function keyBytesOf(pairing) {
 }
 
 const EMPTY = new Uint8Array(0);
-// Laengenfeld des Kopfes; Koepfe sind kurze Steuerdaten, 64 KiB reichen weit.
+// Headers are short control data, so a 2-byte length (64 KiB) is plenty.
 const HEAD_LEN_BYTES = 2;
 const MAX_HEAD_BYTES = 0xffff;
 
 /**
- * Verschluesselt einen Kopf (JSON) und optional Binaerdaten.
- * Klartext: Kopflaenge (2 Byte) || Kopf || Daten. So muessen Binaerdaten nicht
- * zusaetzlich als Base64 im JSON stecken. Ergebnis ist Base64(nonce || box).
+ * Plaintext is header length (2 bytes) || header JSON || body, so binary data
+ * does not have to be base64-encoded inside the JSON as well.
+ * Returns base64(nonce || box).
  */
 export function seal(keyBytes, header, body = EMPTY) {
   const head = new TextEncoder().encode(JSON.stringify(header));
-  if (head.length > MAX_HEAD_BYTES) throw new RangeError("Kopf zu gross");
+  if (head.length > MAX_HEAD_BYTES) throw new RangeError("header too large");
   const plain = new Uint8Array(HEAD_LEN_BYTES + head.length + body.length);
   new DataView(plain.buffer).setUint16(0, head.length);
   plain.set(head, HEAD_LEN_BYTES);
@@ -93,10 +93,7 @@ export function seal(keyBytes, header, body = EMPTY) {
   return bytesToBase64(out);
 }
 
-/**
- * Entschluesselt und prueft die Integritaet.
- * Liefert { header, body } oder null bei Manipulation oder falschem Schluessel.
- */
+/** Returns { header, body }, or null if tampered with or the key is wrong. */
 export function open(keyBytes, data) {
   let bytes;
   try {
@@ -120,9 +117,8 @@ export function open(keyBytes, data) {
 const DEVICE_ID_BYTES = 16;
 
 /**
- * Gespeicherte oder neue Geraete-ID. Damit erkennt der Server ein Geraet, das
- * sich neu verbindet, und ersetzt dessen alte Verbindung, statt es als drittes
- * Geraet abzuweisen.
+ * Stored or new device ID. It lets the server recognize a reconnecting device
+ * and replace its old connection instead of refusing it as another device.
  */
 export function deviceIdFrom(storage, storageKey) {
   const stored = storage.getItem(storageKey);
@@ -132,7 +128,7 @@ export function deviceIdFrom(storage, storageKey) {
   return id;
 }
 
-/** Kurze Zufalls-ID fuer Nachrichten (Empfangsbestaetigung, Duplikat-Erkennung). */
+/** Message ID for acknowledgements and duplicate detection. */
 export function randomId() {
   return toBase64Url(nacl.randomBytes(9));
 }

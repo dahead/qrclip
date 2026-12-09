@@ -4,21 +4,21 @@ use std::net::SocketAddr;
 const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 
 pub const USAGE: &str = "\
-qrclip - Text per QR-Code-Kopplung vom Smartphone an den PC senden
+qrclip - send text and files from a smartphone to a PC via QR code pairing
 
-Aufruf:
-  qrclip [--listen ADRESSE:PORT] [--public-url URL] [--browser | --no-browser]
+Usage:
+  qrclip [--listen ADDRESS:PORT] [--public-url URL] [--browser | --no-browser]
 
-Optionen:
-  --listen ADRESSE:PORT   Adresse, auf der der Server lauscht (Standard: 0.0.0.0:8080)
-                          Umgebungsvariable: QRCLIP_LISTEN
-  --public-url URL        Adresse, die im QR-Code steht, z. B. https://qr.example.org
-                          (noetig hinter Reverse-Proxy; ohne Angabe wird sie aus
-                          dem Browser bzw. den Netzwerkadressen ermittelt)
-                          Umgebungsvariable: QRCLIP_PUBLIC_URL
-  --browser, --no-browser PC-Seite beim Start im Browser oeffnen oder nicht
-                          (Standard: unter Windows ja, sonst nein)
-  -h, --help              Diese Hilfe anzeigen
+Options:
+  --listen ADDRESS:PORT   Address the server listens on (default: 0.0.0.0:8080)
+                          Environment variable: QRCLIP_LISTEN
+  --public-url URL        Address put into the QR code, e.g. https://qr.example.org
+                          (needed behind a reverse proxy; if omitted it is taken
+                          from the browser or the network addresses)
+                          Environment variable: QRCLIP_PUBLIC_URL
+  --browser, --no-browser Open the PC page in the browser on startup or not
+                          (default: yes on Windows, no elsewhere)
+  -h, --help              Show this help
 ";
 
 #[derive(Debug, Clone)]
@@ -40,15 +40,12 @@ pub enum ConfigError {
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::HelpRequested => write!(f, "Hilfe angefordert"),
-            Self::MissingValue(arg) => write!(f, "{arg} erwartet einen Wert"),
-            Self::UnknownArgument(arg) => write!(f, "Unbekanntes Argument: {arg}"),
-            Self::InvalidListen(v) => write!(f, "Ungueltige Listen-Adresse: {v}"),
+            Self::HelpRequested => write!(f, "help requested"),
+            Self::MissingValue(arg) => write!(f, "{arg} expects a value"),
+            Self::UnknownArgument(arg) => write!(f, "unknown argument: {arg}"),
+            Self::InvalidListen(v) => write!(f, "invalid listen address: {v}"),
             Self::InvalidPublicUrl(v) => {
-                write!(
-                    f,
-                    "Ungueltige Public-URL (http:// oder https:// erwartet): {v}"
-                )
+                write!(f, "invalid public URL (expected http:// or https://): {v}")
             }
         }
     }
@@ -57,12 +54,12 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl Config {
-    /// Kommandozeile hat Vorrang vor Umgebungsvariablen, diese vor den Standardwerten.
+    /// Command line beats environment variables, which beat the defaults.
     pub fn from_env_and_args() -> Result<Self, ConfigError> {
         let mut listen = std::env::var("QRCLIP_LISTEN").ok();
         let mut public_url = std::env::var("QRCLIP_PUBLIC_URL").ok();
 
-        // Unter Windows wird qrclip meist per Doppelklick gestartet, ohne Terminal davor.
+        // On Windows qrclip is usually started by double-click, with no terminal to read.
         let mut open_browser = cfg!(windows);
 
         let mut args = std::env::args().skip(1);

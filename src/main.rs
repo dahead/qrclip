@@ -28,7 +28,7 @@ async fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Err(err) => {
-            eprintln!("Fehler: {err}\n\n{}", config::USAGE);
+            eprintln!("Error: {err}\n\n{}", config::USAGE);
             desktop::pause_before_exit();
             return ExitCode::from(2);
         }
@@ -42,7 +42,7 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
         Err(err) => {
-            eprintln!("Fehler: {err}");
+            eprintln!("Error: {err}");
             desktop::pause_before_exit();
             ExitCode::FAILURE
         }
@@ -79,40 +79,38 @@ async fn run(config: Config) -> std::io::Result<()> {
         .await
 }
 
-/// Laeuft auf dem Port schon dieselbe Version, wird nur deren Seite geoeffnet:
-/// so bedeutet ein Doppelklick immer "qrclip oeffnen". Eine andere Version oder
-/// ein fremdes Programm ist dagegen ein Fehler, den man sehen muss.
+/// If the same version already runs on the port, just open its page, so a
+/// double-click always means "open qrclip". Another version or a foreign
+/// program is an error the user has to see.
 async fn port_in_use(config: &Config, err: std::io::Error) -> std::io::Result<()> {
     let port = config.listen.port();
     let message = match instance::probe(config.listen).await {
         Occupant::Qrclip(Some(version)) if version == VERSION => {
             let url = browser_url(config, port);
-            println!("qrclip {VERSION} laeuft bereits: {url}");
+            println!("qrclip {VERSION} is already running: {url}");
             if config.open_browser {
                 desktop::open_browser(&url);
             }
             return Ok(());
         }
         Occupant::Qrclip(version) => {
-            let running = version.map_or_else(
-                || "eine aeltere Version".to_owned(),
-                |v| format!("Version {v}"),
-            );
+            let running =
+                version.map_or_else(|| "an older version".to_owned(), |v| format!("version {v}"));
             format!(
-                "Auf Port {port} laeuft noch qrclip ({running}), diese Datei ist Version {VERSION}.\n\
-                 Bitte zuerst die alte Instanz beenden (ihr Fenster schliessen)."
+                "qrclip ({running}) is still running on port {port}, this file is version {VERSION}.\n\
+                 Please stop the old instance first (close its window)."
             )
         }
         Occupant::Unknown => format!(
-            "Port {port} ist schon von einem anderen Programm belegt ({err}).\n\
-             Anderen Port waehlen, z. B.: qrclip --listen 0.0.0.0:8081"
+            "Port {port} is already used by another program ({err}).\n\
+             Choose another port, e.g.: qrclip --listen 0.0.0.0:8081"
         ),
     };
     Err(std::io::Error::new(ErrorKind::AddrInUse, message))
 }
 
-/// Lauscht der Server auf allen Adressen oder nur lokal, ist localhost der
-/// sicherste Weg; die Seite bietet dann selbst die LAN-Adressen fuer den QR-Code an.
+/// If the server listens on all addresses or only locally, localhost is the
+/// safest choice; the page then offers the LAN addresses for the QR code itself.
 fn browser_url(config: &Config, port: u16) -> String {
     if let Some(url) = &config.public_url {
         return url.clone();
@@ -126,24 +124,24 @@ fn browser_url(config: &Config, port: u16) -> String {
 }
 
 fn print_start_banner(config: &Config, port: u16) {
-    println!("qrclip {VERSION} laeuft auf {}", config.listen);
+    println!("qrclip {VERSION} listening on {}", config.listen);
     match &config.public_url {
-        Some(url) => println!("  Oeffentliche Adresse: {url}"),
+        Some(url) => println!("  Public address: {url}"),
         None => {
-            println!("  Am PC im Browser oeffnen:");
+            println!("  Open in a browser on this PC:");
             println!("    http://localhost:{port}");
             for addr in info::lan_addresses() {
                 println!("    http://{}:{port}  ({})", addr.ip, addr.interface);
             }
         }
     }
-    println!("Zum Beenden dieses Fenster schliessen oder Strg+C druecken");
+    println!("Close this window or press Ctrl+C to quit");
 }
 
 async fn shutdown_signal() {
     if let Err(err) = tokio::signal::ctrl_c().await {
-        eprintln!("Signal-Handler konnte nicht registriert werden: {err}");
+        eprintln!("Could not register the signal handler: {err}");
         std::future::pending::<()>().await;
     }
-    println!("qrclip wird beendet");
+    println!("qrclip is shutting down");
 }

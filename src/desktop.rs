@@ -1,24 +1,23 @@
-//! Komfort fuer den Start per Doppelklick (vor allem unter Windows):
-//! Browser oeffnen und das Konsolenfenster bei Fehlern offen halten.
+//! Conveniences for starting by double-click (mainly on Windows): open the
+//! browser and keep the console window open on errors.
 
 use std::io::IsTerminal;
 use std::process::Command;
 
-/// Oeffnet die Adresse im Standardbrowser. Fehlschlaege sind nicht fatal,
-/// die Adresse steht ohnehin im Startbanner.
+/// Failures are not fatal: the address is printed in the start banner anyway.
 pub fn open_browser(url: &str) {
     match browser_command(url).spawn() {
-        // Auf das Kind warten, damit unter Unix kein Zombie-Prozess zurueckbleibt.
+        // Reap the child so no zombie process is left behind on Unix.
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
         }
-        Err(err) => eprintln!("Browser konnte nicht geoeffnet werden: {err}"),
+        Err(err) => eprintln!("Could not open the browser: {err}"),
     }
 }
 
 #[cfg(windows)]
 fn browser_command(url: &str) -> Command {
-    // rundll32 statt "cmd /C start", damit keine Shell die Adresse interpretiert.
+    // rundll32 instead of "cmd /C start", so no shell interprets the address.
     let mut cmd = Command::new("rundll32");
     cmd.args(["url.dll,FileProtocolHandler", url]);
     cmd
@@ -38,11 +37,11 @@ fn browser_command(url: &str) -> Command {
     cmd
 }
 
-/// Per Doppelklick gestartet schliesst Windows das Konsolenfenster sofort,
-/// sobald der Prozess endet; eine Fehlermeldung waere dann nie lesbar.
+/// When started by double-click, Windows closes the console window as soon as
+/// the process ends, so an error message could never be read.
 pub fn pause_before_exit() {
     if cfg!(windows) && std::io::stdin().is_terminal() {
-        eprintln!("\nMit Enter schliessen");
+        eprintln!("\nPress Enter to close");
         let mut line = String::new();
         let _ = std::io::stdin().read_line(&mut line);
     }

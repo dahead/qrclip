@@ -1,18 +1,18 @@
-// Smartphone-Seite: uebernimmt die Kopplung aus dem gescannten Link und tauscht Texte und Dateien aus.
+// Phone page: takes the pairing from the scanned link and exchanges texts and files.
 
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
 import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
 
-// localStorage: Kopplung bleibt erhalten, solange der PC-Tab offen ist,
-// so muss nur beim ersten Mal gescannt werden.
+// localStorage: the pairing stays as long as the PC tab is open, so scanning
+// is only needed the first time.
 const STORAGE_KEY = "qrclip.pairing";
 const DEVICE_KEY = "qrclip.device";
 
 const $ = (id) => document.getElementById(id);
 
-/** Kopplung aus dem URL-Fragment uebernehmen und aus der Adresszeile entfernen. */
+/** Also strips the fragment, so the key does not linger in the address bar. */
 function takePairingFromUrl() {
   const fromUrl = parsePairing(location.hash.slice(1));
   if (!fromUrl) return null;
@@ -23,7 +23,7 @@ function takePairingFromUrl() {
 
 function setupPasteButton(input) {
   const button = $("paste");
-  // readText gibt es nur in sicheren Kontexten (HTTPS).
+  // readText exists only in secure contexts (HTTPS).
   if (!(window.isSecureContext && navigator.clipboard?.readText)) return;
   button.hidden = false;
   button.addEventListener("click", async () => {
@@ -53,7 +53,7 @@ async function main() {
   attachStatus(channel, $("status"), t("peerPc"));
   attachConversation(
     channel,
-    // Ohne accept/capture bietet das Smartphone selbst Kamera, Galerie und Dateien an.
+    // Without accept/capture the phone offers camera, gallery and files on its own.
     { input: $("input"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
     { autoCopy: false, peerName: t("peerPc") },
   );

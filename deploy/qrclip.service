@@ -1,11 +1,11 @@
 [Unit]
-Description=qrclip - Text per QR-Code vom Smartphone an den PC
+Description=qrclip - send text from a smartphone to a PC via QR code
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 ExecStart=/usr/local/bin/qrclip --listen 0.0.0.0:8080
-# Hinter einem Reverse-Proxy mit HTTPS stattdessen z. B.:
+# Behind a reverse proxy with HTTPS, instead e.g.:
 # ExecStart=/usr/local/bin/qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org
 Restart=on-failure
 DynamicUser=yes

@@ -1,5 +1,5 @@
-//! Eingebettete Web-Oberflaeche, damit der Server eine einzige Datei ohne
-//! Abhaengigkeiten bleibt.
+//! The web UI is embedded so the server stays a single file without
+//! dependencies.
 
 use axum::extract::{Path, Request};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -63,16 +63,15 @@ pub async fn phone_page() -> Response {
 }
 
 pub async fn file(Path(name): Path<String>) -> Response {
-    // Die HTML-Seiten haben eigene Routen und sind ueber /assets nicht abrufbar.
+    // The HTML pages have their own routes and are not reachable via /assets.
     if name.ends_with(".html") {
         return StatusCode::NOT_FOUND.into_response();
     }
     serve(&name)
 }
 
-/// Strikte Sicherheits-Header: Nur eigene Skripte duerfen laufen, damit eine
-/// eingeschleuste Fremd-Ressource den Schluessel nicht abgreifen kann. blob:
-/// erlaubt die im Browser erzeugte Vorschau empfangener Bilder.
+/// Only our own scripts may run, so an injected foreign resource cannot read
+/// the key. blob: allows the in-browser preview of received images.
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
     img-src 'self' data: blob:; connect-src 'self' ws: wss:; base-uri 'none'; \
     form-action 'none'; frame-ancestors 'none'";
@@ -129,8 +128,8 @@ mod tests {
         ASSETS.iter().find(|a| a.name == name).unwrap().body
     }
 
-    /// Alle Woerter zwischen `prefix` und dem naechsten Anfuehrungszeichen;
-    /// davor darf kein Namenszeichen stehen (sonst passt `t("` auch in `split("`).
+    /// Every word between `prefix` and the next quote. The prefix must not follow
+    /// an identifier character, otherwise `t("` would also match `split("`.
     fn quoted_after<'a>(body: &'a str, prefix: &str) -> Vec<&'a str> {
         body.match_indices(prefix)
             .filter(|(at, _)| {

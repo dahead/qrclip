@@ -1,6 +1,5 @@
-//! Liefert der PC-Seite die Adresse, die im QR-Code stehen soll. Noetig, weil
-//! ein am Server-Rechner geoeffnetes `http://localhost` vom Smartphone aus
-//! nicht erreichbar ist.
+//! Tells the PC page which address to put into the QR code, because a page
+//! opened via `http://localhost` would encode an address the phone cannot reach.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
@@ -9,14 +8,14 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 
-/// Steht auf der PC-Seite und hilft einem zweiten Start, eine alte Instanz zu erkennen.
+/// Shown on the PC page; also lets a second start recognize an older running instance.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Serialize)]
 pub struct ServerInfo {
-    /// Fest konfigurierte Adresse (z. B. hinter Reverse-Proxy); hat Vorrang.
+    /// Configured address (e.g. behind a reverse proxy); takes precedence.
     pub public_url: Option<String>,
-    /// Moegliche Adressen im lokalen Netz, wahrscheinlichste zuerst.
+    /// Most likely first.
     pub lan: Vec<LanEntry>,
     pub version: &'static str,
 }
@@ -24,7 +23,7 @@ pub struct ServerInfo {
 #[derive(Serialize)]
 pub struct LanEntry {
     pub url: String,
-    /// Name der Netzwerkkarte, damit man in der Auswahl WLAN und VPN unterscheiden kann.
+    /// Lets the user tell Wi-Fi and VPN apart in the address choice.
     pub interface: String,
 }
 
@@ -57,8 +56,8 @@ pub async fn handler(State(state): State<Arc<InfoState>>) -> Json<ServerInfo> {
     })
 }
 
-/// IPv4 reicht: Smartphones im WLAN erreichen den Server praktisch immer darueber,
-/// und IPv6-Adressen sind im QR-Code unhandlich.
+/// IPv4 only: phones on Wi-Fi practically always reach the server that way,
+/// and IPv6 addresses are unwieldy in a QR code.
 pub fn lan_addresses() -> Vec<LanAddress> {
     let all = local_ip_address::list_afinet_netifas().unwrap_or_default();
     rank_addresses(all)
@@ -74,19 +73,19 @@ fn rank_addresses(all: Vec<(String, IpAddr)>) -> Vec<LanAddress> {
         .collect();
     list.sort_by_key(|a| a.ip);
     list.dedup_by_key(|a| a.ip);
-    // Stabil sortiert: innerhalb eines Rangs bleibt die Reihenfolge nach Adresse.
+    // Stable sort: within a rank the addresses stay in numeric order.
     list.sort_by_key(|a| rank(&a.interface, a.ip));
     list
 }
 
-/// Link-lokale Adressen (169.254.x.x) vergibt das System selbst, wenn kein
-/// DHCP antwortet; ueber sie ist der PC vom Smartphone aus nie erreichbar.
+/// Link-local addresses (169.254.x.x) are self-assigned when DHCP does not
+/// answer; the phone can never reach the PC through them.
 fn reachable_candidate(ip: Ipv4Addr) -> bool {
     !(ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast())
 }
 
-/// Namensbestandteile von VPN- und virtuellen Netzwerkkarten. Ein Smartphone im
-/// WLAN erreicht den PC darueber praktisch nie, also kommen sie ans Ende.
+/// Name fragments of VPN and virtual adapters. A phone on Wi-Fi practically
+/// never reaches the PC through them, so they go last.
 const VIRTUAL_HINTS: &[&str] = &[
     "vpn",
     "tun",
@@ -130,9 +129,9 @@ fn looks_virtual(interface: &str) -> bool {
     VIRTUAL_HINTS.iter().any(|hint| name.contains(hint))
 }
 
-/// Kleiner ist wahrscheinlicher. Heim- und Buero-WLANs nutzen meist 192.168.x,
-/// 10.x ist dagegen oft ein VPN oder Firmennetz. 100.64.0.0/10 (CGNAT) nutzen
-/// z. B. Tailscale-Tunnel.
+/// Lower is more likely. Home and office Wi-Fi mostly use 192.168.x, while
+/// 10.x is often a VPN or corporate network. 100.64.0.0/10 (CGNAT) is used by
+/// e.g. Tailscale tunnels.
 fn rank(interface: &str, ip: Ipv4Addr) -> u8 {
     let [a, b, ..] = ip.octets();
     if looks_virtual(interface) || (a == 100 && (64..128).contains(&b)) {
@@ -164,7 +163,7 @@ mod tests {
     fn prefers_home_lan_over_vpn_and_drops_link_local() {
         let order = ranked(&[
             ("Ethernet 3", "10.194.254.15"),
-            ("LAN-Verbindung", "169.254.102.135"),
+            ("Local Area Connection", "169.254.102.135"),
             ("WLAN", "192.168.110.149"),
             ("vEthernet (WSL)", "192.168.122.160"),
             ("Loopback", "127.0.0.1"),

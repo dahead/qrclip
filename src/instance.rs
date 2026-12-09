@@ -1,6 +1,6 @@
-//! Erkennt beim Start, ob auf dem Port schon ein qrclip laeuft. Unter Windows
-//! wird qrclip per Doppelklick gestartet; ein zweiter Doppelklick soll die
-//! laufende Instanz oeffnen statt mit "Port belegt" abzubrechen.
+//! Detects at startup whether a qrclip already runs on the port. On Windows
+//! qrclip is started by double-click, and a second double-click should open
+//! the running instance instead of failing with "port in use".
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -12,13 +12,12 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_RESPONSE: u64 = 64 * 1024;
 
 pub enum Occupant {
-    /// Ein qrclip; `None` bei Versionen, die ihre Version noch nicht melden.
+    /// `None` for old versions that do not report their version yet.
     Qrclip(Option<String>),
     Unknown,
 }
 
-/// Fragt die Info-Schnittstelle auf dem belegten Port ab. Ein eigener kleiner
-/// HTTP-Aufruf reicht hier und spart eine HTTP-Client-Abhaengigkeit.
+/// A hand-written HTTP request is enough here and saves an HTTP client dependency.
 pub async fn probe(listen: SocketAddr) -> Occupant {
     let target = SocketAddr::new(local_target(listen.ip()), listen.port());
     match tokio::time::timeout(PROBE_TIMEOUT, fetch_info(target)).await {
@@ -27,7 +26,7 @@ pub async fn probe(listen: SocketAddr) -> Occupant {
     }
 }
 
-/// Wer auf allen Adressen lauscht, ist auch ueber die Loopback-Adresse erreichbar.
+/// A server listening on all addresses is also reachable via loopback.
 fn local_target(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(v4) if v4.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -52,7 +51,7 @@ async fn fetch_info(target: SocketAddr) -> Option<String> {
     ok.then(|| body.to_owned())
 }
 
-/// Jede qrclip-Version liefert `public_url`; `version` gibt es erst seit 0.1.2.
+/// Every qrclip version reports `public_url`; `version` exists only since 0.1.2.
 fn parse_info(body: &str) -> Occupant {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
         return Occupant::Unknown;

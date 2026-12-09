@@ -1,18 +1,18 @@
-// PC-Seite: erzeugt die Kopplung, zeigt sie als QR-Code und tauscht Texte und Dateien aus.
+// PC page: creates the pairing, shows it as a QR code and exchanges texts and files.
 
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
 import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
-// sessionStorage: Kopplung ueberlebt ein Neuladen, verschwindet aber mit dem Tab,
-// damit auf geteilten PCs kein Schluessel liegen bleibt.
+// sessionStorage: the pairing survives a reload but goes away with the tab,
+// so no key is left behind on shared PCs.
 const STORAGE_KEY = "qrclip.pairing";
 const DEVICE_KEY = "qrclip.device";
-// localStorage: die Netzwerkwahl ist kein Geheimnis und soll den Tab ueberdauern,
-// damit man sie auf einem PC mit VPN nur einmal korrigieren muss.
+// localStorage: the network choice is no secret and should outlive the tab,
+// so on a PC with a VPN it only has to be corrected once.
 const ADDRESS_KEY = "qrclip.address";
-// Gruppengroesse einschliesslich PC; gehoert zur Kopplung, daher wie sie im sessionStorage.
+// Group size including the PC; belongs to the pairing, hence sessionStorage like it.
 const CAPACITY_KEY = "qrclip.capacity";
 const DEFAULT_CAPACITY = 2;
 const MAX_CAPACITY = 8;
@@ -33,12 +33,12 @@ async function fetchServerInfo() {
     const response = await fetch("/api/info", { cache: "no-store" });
     if (response.ok) return await response.json();
   } catch {
-    // Ohne Info wird die aktuelle Adresse verwendet.
+    // Without info the current address is used.
   }
   return { public_url: null, lan: [], version: null };
 }
 
-/** Adressen, unter denen das Smartphone den Server erreichen kann (bevorzugte zuerst). */
+/** Addresses under which the phone can reach the server, preferred first. */
 function candidateAddresses(info) {
   const only = (url) => [{ url, label: url }];
   if (info.public_url) return only(info.public_url);
@@ -51,7 +51,7 @@ function renderQr(url) {
   const qr = window.qrcode(0, "M");
   qr.addData(url);
   qr.make();
-  // SVG-Ausgabe der Bibliothek; enthaelt nur Pfaddaten, keine Fremdeingaben.
+  // The library's SVG holds only path data, no foreign input.
   $("qr").innerHTML = qr.createSvgTag({ cellSize: 6, margin: 4, scalable: true });
   $("pair-link").textContent = url;
 }
@@ -84,10 +84,9 @@ function loadCapacity() {
 }
 
 /**
- * QR-Code ein- und ausblenden. Er verschwindet, sobald alle erwarteten
- * Smartphones da sind, denn dann stoert der grosse Code nur. Danach blendet
- * ihn nur noch der Nutzer selbst wieder ein, auch wenn ein Smartphone kurz
- * die Verbindung verliert.
+ * The QR code disappears once all expected phones are there, since the big
+ * code only gets in the way then. After that only the user brings it back,
+ * even if a phone briefly loses its connection.
  */
 function setupQrToggle(channel, capacity) {
   const box = $("pairing");
@@ -105,9 +104,9 @@ function setupQrToggle(channel, capacity) {
 }
 
 /**
- * "+ Geraet hinzufuegen": erlaubt ein weiteres Smartphone und zeigt den
- * (unveraenderten) QR-Code. Ohne diesen Klick bleibt die Kopplung strikt 1:1,
- * damit niemand mit einem abfotografierten Code unbemerkt dazukommt.
+ * "+ Add device" admits one more phone and shows the (unchanged) QR code.
+ * Without this click the pairing stays strictly 1:1, so nobody can sneak in
+ * with a photographed code.
  */
 function setupAddDevice(channel, state, qr) {
   const button = $("add-device");
@@ -123,13 +122,13 @@ function setupAddDevice(channel, state, qr) {
   render();
 }
 
-/** Nummeriert Smartphones in der Reihenfolge, in der sie auftauchen. */
+/** Numbers phones in the order they show up. */
 function phoneNames(channel) {
   const numbers = new Map();
   channel.addEventListener("peers", ({ detail }) => {
     for (const device of detail.devices) if (!numbers.has(device)) numbers.set(device, numbers.size + 1);
   });
-  // Bei nur einem Smartphone ist ein Name ueberfluessig.
+  // With a single phone a name is pointless.
   return (device) => (numbers.size > 1 && numbers.has(device) ? t("phoneN", { n: numbers.get(device) }) : null);
 }
 

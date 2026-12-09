@@ -1,9 +1,9 @@
-// Uebersetzung der Oberflaeche. Englisch ist Vorgabe und Rueckfall fuer
-// fehlende Schluessel; die Sprache folgt den Browser-Einstellungen.
+// UI translation. English is the default and the fallback for missing keys;
+// the language follows the browser settings.
 //
-// Statische Texte im HTML tragen data-i18n (Textinhalt), data-i18n-placeholder
-// oder data-i18n-aria-label mit dem Schluessel. Das HTML enthaelt bereits den
-// englischen Text, damit die Seite auch ohne geladene Uebersetzung lesbar ist.
+// Static HTML text carries the key in data-i18n (text content),
+// data-i18n-placeholder or data-i18n-aria-label. The HTML already holds the
+// English text, so the page stays readable if loading the strings fails.
 
 const LANGUAGES = ["en", "de"];
 const FALLBACK = "en";
@@ -12,7 +12,7 @@ let language = FALLBACK;
 let strings = {};
 let fallback = {};
 
-/** Erste unterstuetzte Sprache aus der Browser-Liste, z. B. "de-AT" -> "de". */
+/** First supported language from the browser's list, e.g. "de-AT" -> "de". */
 export function detectLanguage(preferred = navigator.languages ?? [navigator.language]) {
   for (const tag of preferred) {
     const base = String(tag).toLowerCase().split("-")[0];
@@ -27,12 +27,12 @@ async function load(code) {
   return response.json();
 }
 
-/** Aktuelle Sprache, auch fuer Zahlenformate (toLocaleString). */
+/** Also used for number formatting (toLocaleString). */
 export function locale() {
   return language;
 }
 
-/** Text zum Schluessel; {name} wird durch params.name ersetzt. */
+/** {name} is replaced by params.name. */
 export function t(key, params = {}) {
   const text = strings[key] ?? fallback[key] ?? key;
   return text.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match));
@@ -45,9 +45,8 @@ function translatePage(root) {
 }
 
 /**
- * Laedt die Uebersetzung und uebersetzt die Seite. Bis dahin ist der Inhalt
- * per CSS unsichtbar (data-i18n-pending), damit nicht kurz Englisch aufblitzt;
- * scheitert das Laden, bleibt der englische Text aus dem HTML stehen.
+ * Until this finishes, CSS hides the content (data-i18n-pending) so English
+ * does not flash up; if loading fails, the English text from the HTML stays.
  */
 export async function initI18n(root = document) {
   language = detectLanguage();

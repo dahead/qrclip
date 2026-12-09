@@ -1,5 +1,5 @@
-//! WebSocket-Endpunkt: verbindet einen Client mit seinem Raum und leitet
-//! Chiffretext unveraendert weiter.
+//! WebSocket endpoint: joins a client to its room and forwards ciphertext
+//! unchanged.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,36 +14,36 @@ use tokio::sync::mpsc;
 
 use crate::relay::{DEFAULT_CAPACITY, JoinError, Relay, Role};
 
-/// Lange Texte zerlegen die Clients in Teile, die verschluesselt und als
-/// Base64 unter dieser Grenze bleiben.
+/// Clients split long texts into parts that stay below this limit once
+/// encrypted and base64-encoded.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// Haelt Verbindungen durch Proxys/NAT offen, die ruhende Verbindungen kappen.
+/// Keeps connections open through proxies/NAT that cut idle connections.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
-/// Ohne jedes Lebenszeichen (auch kein Pong) gilt der Client als weg, etwa ein
-/// gesperrtes Smartphone. So sinkt die Teilnehmerzahl und die Gegenstelle haelt
-/// Texte zurueck, statt sie an eine tote Verbindung zu senden.
+/// Without any sign of life (not even a pong) the client counts as gone, e.g. a
+/// locked phone. The peer count then drops and the other side holds texts back
+/// instead of sending them into a dead connection.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
-/// Begrenzt den Speicher pro langsamem Client (Kapazitaet mal Nachrichtengroesse).
-/// Die Clients halten selbst nur wenige Teile gleichzeitig unbestaetigt.
+/// Bounds the memory per slow client (capacity times message size). The
+/// clients themselves keep only a few parts unacknowledged at a time.
 const OUTBOX_CAPACITY: usize = 16;
-/// Sitzungs-ID und Geraete-ID: je 16 zufaellige Bytes in Base64url ohne Padding.
+/// Session and device IDs: 16 random bytes each, base64url without padding.
 const ID_LEN: usize = 22;
 
-/// Schliesscodes, an denen die Clients den Grund erkennen (4000-4999 sind frei
-/// fuer Anwendungen). Bei "ersetzt" verbindet sich der Client nicht selbst neu,
-/// sonst wuerden sich zwei Tabs desselben Geraets endlos gegenseitig verdraengen.
+/// Close codes tell the clients the reason (4000-4999 are free for
+/// applications). After "replaced" the client does not reconnect on its own,
+/// otherwise two tabs of the same device would evict each other forever.
 const CLOSE_REPLACED: u16 = 4001;
 const CLOSE_ROOM_FULL: u16 = 4002;
 const CLOSE_BUSY: u16 = 4003;
 
 #[derive(Deserialize)]
 pub struct ConnectParams {
-    /// Geraete-ID
+    /// Device ID
     d: String,
-    /// Gesetzt (`h=1`), wenn der PC verbindet, der den QR-Code zeigt.
+    /// `h=1` when the PC showing the QR code (the host) connects.
     #[serde(default)]
     h: Option<u8>,
-    /// Gruppengroesse des Gastgebers, einschliesslich ihm selbst.
+    /// The host's group size, including itself.
     #[serde(default)]
     c: Option<usize>,
 }
@@ -59,15 +59,15 @@ impl ConnectParams {
     }
 }
 
-/// Steuernachricht des Gastgebers an den Server (alles andere ist Chiffretext).
+/// The host's control frame to the server; everything else is ciphertext.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Control {
     Capacity { n: usize },
 }
 
-/// Was ein Client schicken kann: Chiffretext an alle (`<base64>`), Chiffretext
-/// an ein Geraet (`<geraete-id>:<base64>`) oder eine Steuernachricht (JSON).
+/// Ciphertext to everyone (`<base64>`), ciphertext to one device
+/// (`<device id>:<base64>`) or a control frame (JSON).
 #[derive(Debug, PartialEq, Eq)]
 enum Frame<'a> {
     Data { to: Option<&'a str>, data: &'a str },
@@ -95,10 +95,10 @@ pub async fn handler(
     State(relay): State<Arc<Relay>>,
 ) -> Response {
     if !is_valid_id(&room) {
-        return (StatusCode::BAD_REQUEST, "ungueltige Sitzungs-ID").into_response();
+        return (StatusCode::BAD_REQUEST, "invalid session ID").into_response();
     }
     if !is_valid_id(&params.d) {
-        return (StatusCode::BAD_REQUEST, "ungueltige Geraete-ID").into_response();
+        return (StatusCode::BAD_REQUEST, "invalid device ID").into_response();
     }
     let role = params.role();
     ws.max_message_size(MAX_MESSAGE_BYTES)
@@ -112,7 +112,7 @@ fn is_valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Chiffretext kommt als Standard-Base64; alles andere wird nicht weitergeleitet.
+/// Ciphertext is standard base64; anything else is not forwarded.
 fn is_valid_payload(data: &str) -> bool {
     !data.is_empty()
         && data
@@ -141,8 +141,8 @@ async fn run_session(
         Ok(peer) => peer,
         Err(err) => {
             let close = match err {
-                JoinError::TooManyRooms => close_message(CLOSE_BUSY, "Server ausgelastet"),
-                JoinError::RoomFull => close_message(CLOSE_ROOM_FULL, "Kopplung belegt"),
+                JoinError::TooManyRooms => close_message(CLOSE_BUSY, "server busy"),
+                JoinError::RoomFull => close_message(CLOSE_ROOM_FULL, "room full"),
             };
             let _ = sink.send(close).await;
             return;
@@ -155,10 +155,10 @@ async fn run_session(
             let outgoing = tokio::select! {
                 msg = rx.recv() => match msg {
                     Some(msg) => msg,
-                    // Der Raum hat den Sender nur dann vor dem Ende dieser
-                    // Sitzung entfernt, wenn dasselbe Geraet neu verbunden ist.
+                    // The room drops the sender before this session ends only
+                    // when the same device has reconnected.
                     None => {
-                        let _ = sink.send(close_message(CLOSE_REPLACED, "ersetzt")).await;
+                        let _ = sink.send(close_message(CLOSE_REPLACED, "replaced")).await;
                         break;
                     }
                 },
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn validates_ids() {
         assert!(is_valid_id("AbCdEfGhIjKlMnOpQr-_09"));
-        assert!(!is_valid_id("zu-kurz"));
+        assert!(!is_valid_id("too-short"));
         assert!(!is_valid_id("AbCdEfGhIjKlMnOpQr/+09"));
     }
 
@@ -225,7 +225,7 @@ mod tests {
             parse_frame(r#"{"type":"capacity","n":3}"#),
             Some(Frame::Capacity(3))
         );
-        assert_eq!(parse_frame("kurz:aGk="), None);
+        assert_eq!(parse_frame("short:aGk="), None);
         assert_eq!(parse_frame(&format!("{id}:")), None);
         assert_eq!(parse_frame(r#"{"type":"other"}"#), None);
     }

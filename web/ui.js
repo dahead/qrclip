@@ -1,21 +1,21 @@
-// Gemeinsame Oberflaechen-Bausteine fuer PC- und Smartphone-Seite.
+// UI building blocks shared by the PC and phone pages.
 
 import { MAX_BYTES, TooLargeError, isPreviewable } from "./codec.js";
 import { locale, t } from "./i18n.js";
 
-// Sehr lange Texte nur angerissen anzeigen; das Rendern von Megabytes im
-// Verlauf macht die Seite traege. Kopiert wird immer der ganze Text.
+// Very long texts are shown truncated, since rendering megabytes in the
+// history makes the page sluggish. Copying always takes the whole text.
 const PREVIEW_CHARS = 10000;
 const MAX_MB = MAX_BYTES / (1024 * 1024);
 
-/** Kopiert Text in die Zwischenablage; ohne HTTPS ueber den aelteren execCommand-Weg. */
+/** Without HTTPS this falls back to the older execCommand route. */
 export async function copyText(text) {
   if (window.isSecureContext && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Faellt z. B. ohne Fokus oder Nutzeraktion aus; Fallback versuchen.
+      // Fails e.g. without focus or user gesture; try the fallback.
     }
   }
   const area = document.createElement("textarea");
@@ -46,7 +46,7 @@ function el(tag, className, text) {
   return node;
 }
 
-/** Eintrag im Verlauf; Text wird nur per textContent gesetzt (kein HTML aus fremden Daten). */
+/** Text is set via textContent only: no HTML from foreign data. */
 function createEntry(text, direction) {
   const item = el("li", `entry ${direction}`);
   const shortened = text.length > PREVIEW_CHARS;
@@ -76,9 +76,8 @@ export function formatSize(bytes) {
 }
 
 /**
- * Verlaufseintrag fuer eine Datei. blob: die Datei selbst (eigene oder
- * empfangene); empfangene bekommen einen Speichern-Link. Die Blob-URL bleibt
- * bestehen, solange die Seite offen ist, damit spaeter noch gespeichert werden kann.
+ * Received files get a save link. The blob URL is never revoked while the
+ * page is open, so the file can still be saved later.
  */
 function createFileEntry({ name, type, blob }, direction) {
   const item = el("li", `entry file ${direction}`);
@@ -87,7 +86,7 @@ function createFileEntry({ name, type, blob }, direction) {
     const img = el("img", "entry-preview");
     img.src = url;
     img.alt = name;
-    // Defekte Bilddaten: lieber keine Vorschau als ein kaputtes Symbol.
+    // Corrupt image data: better no preview than a broken icon.
     img.addEventListener("error", () => img.remove());
     item.append(img);
   }
@@ -108,18 +107,17 @@ function createFileEntry({ name, type, blob }, direction) {
 }
 
 /**
- * Verbindet Eingabefeld, Senden-Button, Dateiauswahl und Verlauf mit einem Kanal.
- * autoCopy: empfangenen Text sofort in die Zwischenablage legen (nur PC sinnvoll).
- * peerName: Bezeichnung der Gegenstelle fuer Wartehinweise.
- * senderName(deviceId): Name des Absenders fuer den Verlauf oder null, wenn
- * es nur eine Gegenstelle gibt.
+ * autoCopy: put received text on the clipboard right away (only useful on the PC).
+ * peerName: name of the other side, for waiting hints.
+ * senderName(deviceId): sender name for the history, or null when there is
+ * only one peer.
  */
 export function attachConversation(
   channel,
   { input, sendButton, fileButton, fileInput, history, error },
   { autoCopy, peerName, senderName = () => null },
 ) {
-  // Noch nicht vollstaendig angekommene eigene Texte: id -> { info, percent, delivery }.
+  // Own texts not yet fully delivered: id -> { info, percent, delivery }.
   const pending = new Map();
   let peers = 0;
 
@@ -129,7 +127,7 @@ export function attachConversation(
     return entry.percent > 0 ? t("entrySendingPercent", { percent: entry.percent }) : t("entrySending");
   };
 
-  /** "empfangen" bzw. "von Smartphone 2", falls es mehrere Absender gibt. */
+  /** "received", or "from phone 2" when there are several senders. */
   const receivedLabel = (from, copied) => {
     const name = senderName(from);
     if (name) return t(copied ? "entryReceivedFromCopied" : "entryReceivedFrom", { name });
@@ -144,7 +142,7 @@ export function attachConversation(
     history.prepend(entry.item);
   };
 
-  // Komprimieren und Einlesen dauert einen Moment; Doppelklick verhindern.
+  // Reading and compressing takes a moment; prevent double submits.
   let busy = false;
   const exclusive = async (task) => {
     if (busy) return;
@@ -176,7 +174,7 @@ export function attachConversation(
     });
   };
 
-  /** Schickt Dateien nacheinander; zu grosse werden gemeldet und uebersprungen. */
+  /** Files that are too large are reported and skipped. */
   const sendFiles = (files) => {
     error.textContent = "";
     return exclusive(async () => {
@@ -198,7 +196,7 @@ export function attachConversation(
   fileButton.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     const files = [...fileInput.files];
-    // Zuruecksetzen, damit dieselbe Datei erneut gewaehlt werden kann.
+    // Reset so the same file can be picked again.
     fileInput.value = "";
     if (files.length > 0) sendFiles(files);
   });
@@ -209,7 +207,7 @@ export function attachConversation(
   channel.addEventListener("progress", ({ detail }) => {
     const entry = pending.get(detail.id);
     if (!entry || detail.total < 2) return;
-    // Wird nach Datenverlust neu gesendet, soll die Anzeige nicht zuruecklaufen.
+    // A resend after data loss must not make the percentage go backwards.
     entry.percent = Math.max(entry.percent, Math.floor((detail.acked * 100) / detail.total));
     entry.info.textContent = describe(entry);
   });
@@ -223,7 +221,6 @@ export function attachConversation(
     error.textContent = t(detail.file ? "unreadableFile" : "unreadableText");
   });
 
-  // Bei mehreren Zielgeraeten: anzeigen, wie viele den Text schon haben.
   channel.addEventListener("delivery", ({ detail }) => {
     const entry = pending.get(detail.id);
     if (!entry || detail.total < 2 || detail.delivered === detail.total) return;
@@ -258,13 +255,12 @@ export function attachConversation(
 }
 
 /**
- * Dateien per Drag & Drop ins Fenster und per Strg+V (z. B. Screenshots)
- * senden. Funktioniert ohne HTTPS, weil beides ueber Ereignisse statt ueber
- * die Clipboard-API laeuft.
+ * Sends files dropped onto the window or pasted with Ctrl+V (e.g. screenshots).
+ * Works without HTTPS, because both use events instead of the Clipboard API.
  */
 export function attachFileDropAndPaste(sendFiles) {
   const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
-  // dragenter/dragleave feuern auch fuer Kindelemente; mitzaehlen.
+  // dragenter/dragleave also fire for child elements, hence the counter.
   let depth = 0;
   const setDragging = (on) => document.body.classList.toggle("dragging", on);
   document.addEventListener("dragenter", (event) => {
@@ -278,7 +274,7 @@ export function attachFileDropAndPaste(sendFiles) {
     if (depth === 0) setDragging(false);
   });
   document.addEventListener("dragover", (event) => {
-    // Ohne preventDefault oeffnet der Browser die Datei selbst.
+    // Without preventDefault the browser opens the file itself.
     if (hasFiles(event)) event.preventDefault();
   });
   document.addEventListener("drop", (event) => {
@@ -292,7 +288,7 @@ export function attachFileDropAndPaste(sendFiles) {
 
   document.addEventListener("paste", (event) => {
     const data = event.clipboardData;
-    // Enthaelt die Zwischenablage auch Text (z. B. aus Office mit Bild), gilt der Text.
+    // If the clipboard also holds text (e.g. Office content with an image), the text wins.
     if (!data || data.types.includes("text/plain")) return;
     const files = [...data.files].map(nameScreenshot);
     if (files.length === 0) return;
@@ -301,7 +297,7 @@ export function attachFileDropAndPaste(sendFiles) {
   });
 }
 
-/** Browser nennen eingefuegte Screenshots nur "image.png"; ein Zeitstempel ist hilfreicher. */
+/** Browsers name pasted screenshots just "image.png"; a timestamp is more useful. */
 function nameScreenshot(file) {
   if (file.name !== "image.png") return file;
   const now = new Date();
@@ -310,7 +306,6 @@ function nameScreenshot(file) {
   return new File([file], `${t("screenshotName", { stamp })}.png`, { type: file.type });
 }
 
-/** Statusanzeige fuer Server-Verbindung und Gegenstelle. */
 export function attachStatus(channel, statusEl, peerName) {
   let online = false;
   let blocked = null;
@@ -336,9 +331,8 @@ export function attachStatus(channel, statusEl, peerName) {
 }
 
 /**
- * Blendet Elemente je nach Kopplungszustand ein: ".when-paired" nur mit
- * verbundener Gegenstelle, ".when-unpaired" nur ohne. Vor der ersten
- * Rueckmeldung des Servers bleiben beide verborgen (kein Flackern).
+ * ".when-paired" shows only with a connected peer, ".when-unpaired" only
+ * without. Both stay hidden until the server first answers, so nothing flickers.
  */
 export function attachPairedVisibility(channel, root = document) {
   channel.addEventListener("peers", ({ detail }) => {
