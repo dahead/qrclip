@@ -81,7 +81,7 @@
   "newPairingConfirm": "Disconnect all devices?",
   "unpairConfirm": "Really unpair?",
   "saved": "Saved – save again",
-  "scanCode": "Scan code",
+  "scanCode": "Take photo of code",
   "scanReading": "Reading code …",
   "scanNoCode": "No QR code found. Move closer and take the photo again.",
   "scanForeignCode": "This is not a QR-Clip code."

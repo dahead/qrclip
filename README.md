@@ -20,7 +20,7 @@ camera, done. Nothing to install on either device: both just use the browser.
 The pairing lasts as long as the PC tab stays open. The phone remembers it,
 so there is no need to scan again; it deletes the key on its own once the PC
 has not been reachable for 24 hours. If the phone page is already open but not
-paired (any more), its **Scan code** button takes a photo of the QR code and
+paired (any more), its **Take photo of code** button takes a photo of the QR code and
 pairs in the same tab, without a detour through the camera app. Texts and files can be up to 20 MB. If the
 other device is offline for a moment (e.g. a locked phone), the message waits
 and is delivered once it is back, as long as the sender's page stays open.
