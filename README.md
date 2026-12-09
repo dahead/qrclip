@@ -23,7 +23,7 @@ on the PC, the phone just uses its browser.
 2. Type a text or pick files on either device and press **Send**.
 3. Copy the text or save the files on the other device.
 
-Good to know:
+Details:
 
 - Texts and files can be up to 20 MB.
 - The pairing lasts until the PC tab is closed. The phone does not have to
