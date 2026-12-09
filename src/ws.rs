@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-use crate::relay::{DEFAULT_CAPACITY, JoinError, Relay, Role};
+use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role};
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -28,13 +28,6 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 const OUTBOX_CAPACITY: usize = 16;
 /// Session and device IDs: 16 random bytes each, base64url without padding.
 const ID_LEN: usize = 22;
-
-/// Close codes tell the clients the reason (4000-4999 are free for
-/// applications). After "replaced" the client does not reconnect on its own,
-/// otherwise two tabs of the same device would evict each other forever.
-const CLOSE_REPLACED: u16 = 4001;
-const CLOSE_ROOM_FULL: u16 = 4002;
-const CLOSE_BUSY: u16 = 4003;
 
 #[derive(Deserialize)]
 pub struct ConnectParams {
@@ -64,6 +57,8 @@ impl ConnectParams {
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Control {
     Capacity { n: usize },
+    Remove { device: String },
+    End,
 }
 
 /// Ciphertext to everyone (`<base64>`), ciphertext to one device
@@ -72,12 +67,16 @@ enum Control {
 enum Frame<'a> {
     Data { to: Option<&'a str>, data: &'a str },
     Capacity(usize),
+    Remove(String),
+    End,
 }
 
 fn parse_frame(text: &str) -> Option<Frame<'_>> {
     if text.starts_with('{') {
         return match serde_json::from_str(text).ok()? {
             Control::Capacity { n } => Some(Frame::Capacity(n)),
+            Control::Remove { device } => is_valid_id(&device).then_some(Frame::Remove(device)),
+            Control::End => Some(Frame::End),
         };
     }
     let (to, data) = match text.split_once(':') {
@@ -120,13 +119,6 @@ fn is_valid_payload(data: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
-fn close_message(code: u16, reason: &'static str) -> Message {
-    Message::Close(Some(CloseFrame {
-        code,
-        reason: reason.into(),
-    }))
-}
-
 async fn run_session(
     socket: WebSocket,
     room: String,
@@ -140,11 +132,7 @@ async fn run_session(
     let peer = match relay.join(&room, &device, role, tx) {
         Ok(peer) => peer,
         Err(err) => {
-            let close = match err {
-                JoinError::TooManyRooms => close_message(CLOSE_BUSY, "server busy"),
-                JoinError::RoomFull => close_message(CLOSE_ROOM_FULL, "room full"),
-            };
-            let _ = sink.send(close).await;
+            let _ = sink.send(CloseReason::from(err).to_message()).await;
             return;
         }
     };
@@ -155,16 +143,15 @@ async fn run_session(
             let outgoing = tokio::select! {
                 msg = rx.recv() => match msg {
                     Some(msg) => msg,
-                    // The room drops the sender before this session ends only
-                    // when the same device has reconnected.
-                    None => {
-                        let _ = sink.send(close_message(CLOSE_REPLACED, "replaced")).await;
-                        break;
-                    }
+                    // Without a close message of its own, the room drops the
+                    // sender before this session ends only when the same
+                    // device has reconnected.
+                    None => CloseReason::Replaced.to_message(),
                 },
                 _ = ping.tick() => Message::Ping(Default::default()),
             };
-            if sink.send(outgoing).await.is_err() {
+            let closing = matches!(outgoing, Message::Close(_));
+            if sink.send(outgoing).await.is_err() || closing {
                 break;
             }
         }
@@ -175,6 +162,8 @@ async fn run_session(
             Message::Text(text) => match parse_frame(&text) {
                 Some(Frame::Data { to, data }) => relay.forward(&room, peer, to, data),
                 Some(Frame::Capacity(n)) => relay.set_capacity(&room, peer, n),
+                Some(Frame::Remove(device)) => relay.remove_device(&room, peer, &device),
+                Some(Frame::End) => relay.end(&room, peer),
                 None => {}
             },
             Message::Close(_) => break,
@@ -225,6 +214,12 @@ mod tests {
             parse_frame(r#"{"type":"capacity","n":3}"#),
             Some(Frame::Capacity(3))
         );
+        assert_eq!(
+            parse_frame(&format!(r#"{{"type":"remove","device":"{id}"}}"#)),
+            Some(Frame::Remove(id.to_owned()))
+        );
+        assert_eq!(parse_frame(r#"{"type":"remove","device":"x"}"#), None);
+        assert_eq!(parse_frame(r#"{"type":"end"}"#), Some(Frame::End));
         assert_eq!(parse_frame("short:aGk="), None);
         assert_eq!(parse_frame(&format!("{id}:")), None);
         assert_eq!(parse_frame(r#"{"type":"other"}"#), None);

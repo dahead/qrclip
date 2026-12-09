@@ -167,17 +167,45 @@ export class Card {
   #parts = el("div", "entry-parts");
   #meta = el("div", "entry-meta");
   #info = el("span", "entry-info");
+  #delete = el("button", "secondary entry-delete", "×");
   #hasText = false;
   #received = [];
   #saveAll = null;
   #archiveUrl = null;
+  #fileUrls = [];
+  #disposed = false;
 
-  /** direction: "in" for received, "out" for own entries. */
-  constructor(direction) {
+  /**
+   * direction: "in" for received, "out" for own entries. onDelete() runs when
+   * the user asks to delete the entry; the owner decides and calls dispose().
+   */
+  constructor(direction, onDelete) {
     this.#incoming = direction === "in";
     this.item = el("li", `entry ${direction}`);
-    this.#meta.append(this.#info);
+    this.#delete.type = "button";
+    this.#delete.title = t("deleteEntry");
+    this.#delete.setAttribute("aria-label", t("deleteEntry"));
+    this.#delete.addEventListener("click", onDelete);
+    this.#meta.append(this.#info, this.#delete);
     this.item.append(this.#parts, this.#meta);
+  }
+
+  /**
+   * Takes the entry off the page and frees its files. Parts of the same group
+   * that arrive later are dropped, so a deleted entry does not come back.
+   */
+  dispose() {
+    this.#disposed = true;
+    this.item.remove();
+    this.#parts.replaceChildren();
+    for (const url of this.#fileUrls) URL.revokeObjectURL(url);
+    this.#fileUrls = [];
+    this.#received = [];
+    this.#forgetArchive();
+  }
+
+  get disposed() {
+    return this.#disposed;
   }
 
   /** A card holds one text at most, since it has a single Copy button. */
@@ -195,6 +223,7 @@ export class Card {
 
   addText(text, index) {
     this.#hasText = true;
+    if (this.#disposed) return;
     const part = el("div", "entry-part");
     const shortened = text.length > PREVIEW_CHARS;
     part.append(el("pre", "entry-text", shortened ? `${text.slice(0, PREVIEW_CHARS)} …` : text));
@@ -209,16 +238,18 @@ export class Card {
       button.textContent = (await copyText(text)) ? t("copied") : t("copyFailed");
       setTimeout(() => (button.textContent = t("copy")), 1500);
     });
-    this.#meta.append(button);
+    this.#delete.before(button);
   }
 
   /**
-   * Received files get a save link. The blob URL is never revoked while the
-   * page is open, so the file can still be saved later.
+   * Received files get a save link. The blob URL lives as long as the entry,
+   * so the file can still be saved later.
    */
   addFile({ name, type, blob }, index) {
+    if (this.#disposed) return;
     const part = el("div", "entry-part");
     const url = URL.createObjectURL(blob);
+    this.#fileUrls.push(url);
     if (isPreviewable(type)) {
       const img = el("img", "entry-preview");
       img.src = url;

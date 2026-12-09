@@ -18,9 +18,15 @@ camera, done. Nothing to install on either device: both just use the browser.
    is in the foreground.
 
 The pairing lasts as long as the PC tab stays open. The phone remembers it,
-so there is no need to scan again. Texts and files can be up to 20 MB. If the
+so there is no need to scan again; it deletes the key on its own once the PC
+has not been reachable for 24 hours. Texts and files can be up to 20 MB. If the
 other device is offline for a moment (e.g. a locked phone), the message waits
 and is delivered once it is back, as long as the sender's page stays open.
+
+Every history entry can be deleted with its “×”, and “Clear history” empties
+the whole list; deleting an entry that is still on its way also stops sending
+it. The PC lists its phones and can remove one, which makes that phone forget
+the pairing. “New pairing” does the same for all connected phones.
 
 The page is in English, or in German if that is the browser's language.
 

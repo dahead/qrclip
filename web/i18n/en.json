@@ -59,5 +59,17 @@
   "previous": "Previous image",
   "next": "Next image",
   "entryReceiving": "receiving … {received} of {total}",
-  "removeAttachment": "Remove {name}"
+  "removeAttachment": "Remove {name}",
+  "clearHistory": "Clear history",
+  "clearHistoryConfirm": "Delete all entries from this page? Received files that were not saved are lost.",
+  "clearHistoryConfirmPending": "Delete all entries from this page? Received files that were not saved are lost, and entries not delivered yet are no longer sent.",
+  "deleteEntry": "Delete entry",
+  "deleteUndeliveredConfirm": "This entry has not been delivered yet. Delete it and stop sending?",
+  "removeDevice": "Remove",
+  "removeDeviceConfirm": "Remove {name} from this pairing? It has to scan the QR code again to come back.",
+  "deviceConnected": "connected",
+  "deviceAway": "away",
+  "unpairedExpired": "The pairing was deleted from this phone because the PC had not been reachable for 24 hours.",
+  "unpairedRemoved": "The PC removed this phone from the pairing.",
+  "unpairedEnded": "The PC ended the pairing."
 }

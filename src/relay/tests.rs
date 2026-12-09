@@ -1,0 +1,262 @@
+use super::*;
+
+const HOST: Role = Role::Host {
+    capacity: DEFAULT_CAPACITY,
+};
+
+fn text_of(msg: Option<Message>) -> String {
+    match msg {
+        Some(Message::Text(t)) => t.to_string(),
+        other => panic!("expected a text message, got: {other:?}"),
+    }
+}
+
+/// The last device list a client received, sorted.
+fn last_devices(rx: &mut mpsc::Receiver<Message>) -> Vec<String> {
+    let mut last = None;
+    while let Ok(Message::Text(t)) = rx.try_recv() {
+        let json: serde_json::Value = serde_json::from_str(&t).unwrap();
+        if json["type"] == "peers" {
+            last = Some(json);
+        }
+    }
+    let json = last.expect("no device list received");
+    let mut devices: Vec<String> = json["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d.as_str().unwrap().to_owned())
+        .collect();
+    devices.sort();
+    assert_eq!(json["count"], devices.len());
+    devices
+}
+
+#[tokio::test]
+async fn forwards_between_host_and_guest_and_cleans_up() {
+    let relay = Relay::new();
+    let (tx_a, mut rx_a) = mpsc::channel(8);
+    let (tx_b, mut rx_b) = mpsc::channel(8);
+
+    let a = relay.join("room", "pc", HOST, tx_a).expect("join a");
+    assert_eq!(
+        text_of(rx_a.recv().await),
+        r#"{"type":"peers","count":0,"devices":[]}"#
+    );
+    let b = relay
+        .join("room", "phone", Role::Guest, tx_b)
+        .expect("join b");
+    assert_eq!(
+        text_of(rx_a.recv().await),
+        r#"{"type":"peers","count":1,"devices":["phone"]}"#
+    );
+    assert_eq!(
+        text_of(rx_b.recv().await),
+        r#"{"type":"peers","count":1,"devices":["pc"]}"#
+    );
+
+    relay.forward("room", a, None, "abc");
+    assert_eq!(
+        text_of(rx_b.recv().await),
+        r#"{"type":"msg","from":"pc","data":"abc"}"#
+    );
+    relay.forward("room", b, None, "xyz");
+    assert_eq!(
+        text_of(rx_a.recv().await),
+        r#"{"type":"msg","from":"phone","data":"xyz"}"#
+    );
+
+    relay.leave("room", a);
+    relay.leave("room", b);
+    assert_eq!(relay.room_count(), 0);
+}
+
+#[test]
+fn one_to_one_by_default() {
+    let relay = Relay::new();
+    let (tx, _rx_pc) = mpsc::channel(8);
+    relay.join("r", "pc", HOST, tx).expect("host");
+    let (tx, _rx_a) = mpsc::channel(8);
+    relay.join("r", "a", Role::Guest, tx).expect("guest");
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "b", Role::Guest, tx),
+        Err(JoinError::RoomFull)
+    );
+}
+
+#[test]
+fn keeps_a_seat_for_the_absent_host() {
+    let relay = Relay::new();
+    let (tx, _rx_a) = mpsc::channel(8);
+    relay.join("r", "a", Role::Guest, tx).expect("guest");
+    let (tx, _rx_b) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "b", Role::Guest, tx),
+        Err(JoinError::RoomFull)
+    );
+    let (tx, _rx_pc) = mpsc::channel(8);
+    relay
+        .join("r", "pc", HOST, tx)
+        .expect("host always gets in");
+    let (tx, _rx_pc2) = mpsc::channel(8);
+    assert_eq!(relay.join("r", "pc2", HOST, tx), Err(JoinError::RoomFull));
+}
+
+#[test]
+fn only_the_host_grows_the_group() {
+    let relay = Relay::new();
+    let (tx, _rx_pc) = mpsc::channel(8);
+    let pc = relay.join("r", "pc", HOST, tx).expect("host");
+    let (tx, _rx_a) = mpsc::channel(8);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+
+    relay.set_capacity("r", a, 5);
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "b", Role::Guest, tx),
+        Err(JoinError::RoomFull)
+    );
+
+    relay.set_capacity("r", pc, 3);
+    let (tx, _rx_b) = mpsc::channel(8);
+    relay
+        .join("r", "b", Role::Guest, tx)
+        .expect("b after growing");
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "c", Role::Guest, tx),
+        Err(JoinError::RoomFull)
+    );
+}
+
+#[tokio::test]
+async fn guests_only_see_and_reach_the_host() {
+    let relay = Relay::new();
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay
+        .join("r", "pc", Role::Host { capacity: 3 }, tx)
+        .expect("host");
+    let (tx, mut rx_a) = mpsc::channel(16);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+    let (tx, mut rx_b) = mpsc::channel(16);
+    relay.join("r", "b", Role::Guest, tx).expect("b");
+
+    assert_eq!(last_devices(&mut rx_pc), ["a", "b"]);
+    assert_eq!(last_devices(&mut rx_a), ["pc"]);
+    assert_eq!(last_devices(&mut rx_b), ["pc"]);
+
+    // A guest cannot reach other guests, not even when addressing them.
+    relay.forward("r", a, Some("b"), "nope");
+    relay.forward("r", a, None, "hi");
+    assert_eq!(
+        text_of(rx_pc.recv().await),
+        r#"{"type":"msg","from":"a","data":"hi"}"#
+    );
+    assert!(rx_b.try_recv().is_err());
+
+    relay.forward("r", pc, Some("b"), "only b");
+    assert_eq!(
+        text_of(rx_b.recv().await),
+        r#"{"type":"msg","from":"pc","data":"only b"}"#
+    );
+    assert!(rx_a.try_recv().is_err());
+}
+
+fn close_code(msg: Option<Message>) -> u16 {
+    match msg {
+        Some(Message::Close(Some(frame))) => frame.code,
+        other => panic!("expected a close message, got: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn host_removes_a_device_for_good() {
+    let relay = Relay::new();
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay.join("r", "pc", HOST, tx).expect("host");
+    let (tx, mut rx_a) = mpsc::channel(16);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+
+    // A guest cannot remove anyone.
+    relay.remove_device("r", a, "pc");
+    relay.remove_device("r", a, "a");
+    assert_eq!(last_devices(&mut rx_pc), ["a"]);
+    assert_eq!(last_devices(&mut rx_a), ["pc"]);
+
+    relay.remove_device("r", pc, "a");
+    assert_eq!(close_code(rx_a.recv().await), 4004);
+    assert!(last_devices(&mut rx_pc).is_empty());
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "a", Role::Guest, tx),
+        Err(JoinError::Removed)
+    );
+    // The seat is free again for another device.
+    let (tx, _rx_b) = mpsc::channel(8);
+    relay.join("r", "b", Role::Guest, tx).expect("b");
+
+    // Removing an absent device keeps it out when it returns.
+    relay.remove_device("r", pc, "c");
+    relay.set_capacity("r", pc, 3);
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "c", Role::Guest, tx),
+        Err(JoinError::Removed)
+    );
+}
+
+#[tokio::test]
+async fn host_ends_the_pairing_for_everyone() {
+    let relay = Relay::new();
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay.join("r", "pc", HOST, tx).expect("host");
+    let (tx, mut rx_a) = mpsc::channel(16);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+    last_devices(&mut rx_pc);
+    last_devices(&mut rx_a);
+
+    relay.end("r", a);
+    assert_eq!(relay.room_count(), 1);
+
+    relay.end("r", pc);
+    assert_eq!(close_code(rx_a.recv().await), 4005);
+    assert_eq!(close_code(rx_pc.recv().await), 4005);
+    assert_eq!(relay.room_count(), 0);
+    // Late cleanups of the closed sessions find nothing to do.
+    relay.leave("r", a);
+    relay.leave("r", pc);
+    assert_eq!(relay.room_count(), 0);
+}
+
+#[tokio::test]
+async fn same_device_replaces_its_old_connection() {
+    let relay = Relay::new();
+    let (tx_pc, mut rx_pc) = mpsc::channel(8);
+    let (tx_old, mut rx_old) = mpsc::channel(8);
+    let (tx_new, mut rx_new) = mpsc::channel(8);
+
+    relay.join("r", "pc", HOST, tx_pc).expect("join pc");
+    let old = relay
+        .join("r", "phone", Role::Guest, tx_old)
+        .expect("join phone");
+    assert_eq!(last_devices(&mut rx_old), ["pc"]);
+    let new = relay
+        .join("r", "phone", Role::Guest, tx_new)
+        .expect("rejoin phone");
+    assert_ne!(old, new);
+
+    // The old connection's sender is dropped, so its session ends.
+    assert!(rx_old.recv().await.is_none());
+    assert_eq!(last_devices(&mut rx_new), ["pc"]);
+
+    // A late cleanup of the old session changes nothing anymore.
+    while rx_pc.try_recv().is_ok() {}
+    relay.leave("r", old);
+    assert!(rx_pc.try_recv().is_err());
+    relay.forward("r", new, None, "abc");
+    assert_eq!(
+        text_of(rx_pc.recv().await),
+        r#"{"type":"msg","from":"phone","data":"abc"}"#
+    );
+}

@@ -5,11 +5,11 @@
 //! every other device only to the host. Devices do not see each other, and only
 //! the host decides how many devices may join. The default is strict 1:1.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use axum::extract::ws::Message;
+use axum::extract::ws::{CloseFrame, Message};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
@@ -19,6 +19,8 @@ const MAX_ROOMS: usize = 10_000;
 pub const DEFAULT_CAPACITY: usize = 2;
 /// More devices would only multiply the PC's upload.
 pub const MAX_CAPACITY: usize = 8;
+/// Bounds the memory a host can claim by removing made-up device IDs.
+const MAX_REMOVED: usize = 64;
 
 pub type PeerId = u64;
 pub type PeerSender = mpsc::Sender<Message>;
@@ -27,6 +29,61 @@ pub type PeerSender = mpsc::Sender<Message>;
 pub enum JoinError {
     TooManyRooms,
     RoomFull,
+    Removed,
+}
+
+/// Why the server ends a connection. The clients tell the reasons apart by the
+/// close code (4000-4999 are free for applications).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseReason {
+    /// The same device connected again. The client does not reconnect on its
+    /// own, otherwise two tabs of one device would evict each other forever.
+    Replaced,
+    RoomFull,
+    Busy,
+    /// The host removed this device from the pairing.
+    Removed,
+    /// The host ended the pairing for everyone.
+    Ended,
+}
+
+impl CloseReason {
+    fn code(self) -> u16 {
+        match self {
+            Self::Replaced => 4001,
+            Self::RoomFull => 4002,
+            Self::Busy => 4003,
+            Self::Removed => 4004,
+            Self::Ended => 4005,
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::Replaced => "replaced",
+            Self::RoomFull => "room full",
+            Self::Busy => "server busy",
+            Self::Removed => "removed",
+            Self::Ended => "ended",
+        }
+    }
+
+    pub fn to_message(self) -> Message {
+        Message::Close(Some(CloseFrame {
+            code: self.code(),
+            reason: self.text().into(),
+        }))
+    }
+}
+
+impl From<JoinError> for CloseReason {
+    fn from(err: JoinError) -> Self {
+        match err {
+            JoinError::TooManyRooms => Self::Busy,
+            JoinError::RoomFull => Self::RoomFull,
+            JoinError::Removed => Self::Removed,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -66,6 +123,9 @@ struct Room {
     /// Counts the host. A seat stays free for the host even while it is
     /// disconnected, so it gets back in after a reload.
     capacity: usize,
+    /// Device IDs the host removed; they are refused for as long as the room
+    /// exists.
+    removed: HashSet<String>,
 }
 
 impl Room {
@@ -73,7 +133,12 @@ impl Room {
         Self {
             peers: HashMap::new(),
             capacity: DEFAULT_CAPACITY,
+            removed: HashSet::new(),
         }
+    }
+
+    fn is_host(&self, id: PeerId) -> bool {
+        self.peers.get(&id).is_some_and(|peer| peer.host)
     }
 
     fn host(&self) -> Option<&Peer> {
@@ -149,6 +214,9 @@ impl Relay {
                     true
                 }
                 Role::Guest => {
+                    if entry.removed.contains(device) {
+                        return Err(JoinError::Removed);
+                    }
                     if entry.guests() + 1 >= entry.capacity {
                         return Err(JoinError::RoomFull);
                     }
@@ -191,9 +259,61 @@ impl Relay {
     pub fn set_capacity(&self, room: &str, from: PeerId, capacity: usize) {
         let mut rooms = self.rooms();
         if let Some(entry) = rooms.get_mut(room)
-            && entry.peers.get(&from).is_some_and(|peer| peer.host)
+            && entry.is_host(from)
         {
             entry.capacity = clamp_capacity(capacity);
+        }
+    }
+
+    /// Only the host may do this. The device is closed with the reason
+    /// "removed" and refused from then on, also when it is away right now.
+    pub fn remove_device(&self, room: &str, from: PeerId, device: &str) {
+        let closed: Vec<PeerSender> = {
+            let mut rooms = self.rooms();
+            let Some(entry) = rooms.get_mut(room) else {
+                return;
+            };
+            if !entry.is_host(from) {
+                return;
+            }
+            if entry.removed.len() < MAX_REMOVED {
+                entry.removed.insert(device.to_owned());
+            }
+            let ids: Vec<PeerId> = entry
+                .peers
+                .iter()
+                .filter(|(_, peer)| !peer.host && peer.device == device)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter()
+                .filter_map(|id| entry.peers.remove(id))
+                .map(|peer| peer.sender)
+                .collect()
+        };
+        if closed.is_empty() {
+            return;
+        }
+        for sender in closed {
+            let _ = sender.try_send(CloseReason::Removed.to_message());
+        }
+        self.announce_peers(room);
+    }
+
+    /// Only the host may do this. Everyone is closed with the reason "ended",
+    /// the host included, which tells it that the others were notified.
+    pub fn end(&self, room: &str, from: PeerId) {
+        let closed: Vec<PeerSender> = {
+            let mut rooms = self.rooms();
+            if !rooms.get(room).is_some_and(|entry| entry.is_host(from)) {
+                return;
+            }
+            rooms
+                .remove(room)
+                .map(|entry| entry.peers.into_values().map(|peer| peer.sender).collect())
+                .unwrap_or_default()
+        };
+        for sender in closed {
+            let _ = sender.try_send(CloseReason::Ended.to_message());
         }
     }
 
@@ -265,201 +385,4 @@ impl Relay {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HOST: Role = Role::Host {
-        capacity: DEFAULT_CAPACITY,
-    };
-
-    fn text_of(msg: Option<Message>) -> String {
-        match msg {
-            Some(Message::Text(t)) => t.to_string(),
-            other => panic!("expected a text message, got: {other:?}"),
-        }
-    }
-
-    /// The last device list a client received, sorted.
-    fn last_devices(rx: &mut mpsc::Receiver<Message>) -> Vec<String> {
-        let mut last = None;
-        while let Ok(Message::Text(t)) = rx.try_recv() {
-            let json: serde_json::Value = serde_json::from_str(&t).unwrap();
-            if json["type"] == "peers" {
-                last = Some(json);
-            }
-        }
-        let json = last.expect("no device list received");
-        let mut devices: Vec<String> = json["devices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|d| d.as_str().unwrap().to_owned())
-            .collect();
-        devices.sort();
-        assert_eq!(json["count"], devices.len());
-        devices
-    }
-
-    #[tokio::test]
-    async fn forwards_between_host_and_guest_and_cleans_up() {
-        let relay = Relay::new();
-        let (tx_a, mut rx_a) = mpsc::channel(8);
-        let (tx_b, mut rx_b) = mpsc::channel(8);
-
-        let a = relay.join("room", "pc", HOST, tx_a).expect("join a");
-        assert_eq!(
-            text_of(rx_a.recv().await),
-            r#"{"type":"peers","count":0,"devices":[]}"#
-        );
-        let b = relay
-            .join("room", "phone", Role::Guest, tx_b)
-            .expect("join b");
-        assert_eq!(
-            text_of(rx_a.recv().await),
-            r#"{"type":"peers","count":1,"devices":["phone"]}"#
-        );
-        assert_eq!(
-            text_of(rx_b.recv().await),
-            r#"{"type":"peers","count":1,"devices":["pc"]}"#
-        );
-
-        relay.forward("room", a, None, "abc");
-        assert_eq!(
-            text_of(rx_b.recv().await),
-            r#"{"type":"msg","from":"pc","data":"abc"}"#
-        );
-        relay.forward("room", b, None, "xyz");
-        assert_eq!(
-            text_of(rx_a.recv().await),
-            r#"{"type":"msg","from":"phone","data":"xyz"}"#
-        );
-
-        relay.leave("room", a);
-        relay.leave("room", b);
-        assert_eq!(relay.room_count(), 0);
-    }
-
-    #[test]
-    fn one_to_one_by_default() {
-        let relay = Relay::new();
-        let (tx, _rx_pc) = mpsc::channel(8);
-        relay.join("r", "pc", HOST, tx).expect("host");
-        let (tx, _rx_a) = mpsc::channel(8);
-        relay.join("r", "a", Role::Guest, tx).expect("guest");
-        let (tx, _rx) = mpsc::channel(8);
-        assert_eq!(
-            relay.join("r", "b", Role::Guest, tx),
-            Err(JoinError::RoomFull)
-        );
-    }
-
-    #[test]
-    fn keeps_a_seat_for_the_absent_host() {
-        let relay = Relay::new();
-        let (tx, _rx_a) = mpsc::channel(8);
-        relay.join("r", "a", Role::Guest, tx).expect("guest");
-        let (tx, _rx_b) = mpsc::channel(8);
-        assert_eq!(
-            relay.join("r", "b", Role::Guest, tx),
-            Err(JoinError::RoomFull)
-        );
-        let (tx, _rx_pc) = mpsc::channel(8);
-        relay
-            .join("r", "pc", HOST, tx)
-            .expect("host always gets in");
-        let (tx, _rx_pc2) = mpsc::channel(8);
-        assert_eq!(relay.join("r", "pc2", HOST, tx), Err(JoinError::RoomFull));
-    }
-
-    #[test]
-    fn only_the_host_grows_the_group() {
-        let relay = Relay::new();
-        let (tx, _rx_pc) = mpsc::channel(8);
-        let pc = relay.join("r", "pc", HOST, tx).expect("host");
-        let (tx, _rx_a) = mpsc::channel(8);
-        let a = relay.join("r", "a", Role::Guest, tx).expect("a");
-
-        relay.set_capacity("r", a, 5);
-        let (tx, _rx) = mpsc::channel(8);
-        assert_eq!(
-            relay.join("r", "b", Role::Guest, tx),
-            Err(JoinError::RoomFull)
-        );
-
-        relay.set_capacity("r", pc, 3);
-        let (tx, _rx_b) = mpsc::channel(8);
-        relay
-            .join("r", "b", Role::Guest, tx)
-            .expect("b after growing");
-        let (tx, _rx) = mpsc::channel(8);
-        assert_eq!(
-            relay.join("r", "c", Role::Guest, tx),
-            Err(JoinError::RoomFull)
-        );
-    }
-
-    #[tokio::test]
-    async fn guests_only_see_and_reach_the_host() {
-        let relay = Relay::new();
-        let (tx, mut rx_pc) = mpsc::channel(16);
-        let pc = relay
-            .join("r", "pc", Role::Host { capacity: 3 }, tx)
-            .expect("host");
-        let (tx, mut rx_a) = mpsc::channel(16);
-        let a = relay.join("r", "a", Role::Guest, tx).expect("a");
-        let (tx, mut rx_b) = mpsc::channel(16);
-        relay.join("r", "b", Role::Guest, tx).expect("b");
-
-        assert_eq!(last_devices(&mut rx_pc), ["a", "b"]);
-        assert_eq!(last_devices(&mut rx_a), ["pc"]);
-        assert_eq!(last_devices(&mut rx_b), ["pc"]);
-
-        // A guest cannot reach other guests, not even when addressing them.
-        relay.forward("r", a, Some("b"), "nope");
-        relay.forward("r", a, None, "hi");
-        assert_eq!(
-            text_of(rx_pc.recv().await),
-            r#"{"type":"msg","from":"a","data":"hi"}"#
-        );
-        assert!(rx_b.try_recv().is_err());
-
-        relay.forward("r", pc, Some("b"), "only b");
-        assert_eq!(
-            text_of(rx_b.recv().await),
-            r#"{"type":"msg","from":"pc","data":"only b"}"#
-        );
-        assert!(rx_a.try_recv().is_err());
-    }
-
-    #[tokio::test]
-    async fn same_device_replaces_its_old_connection() {
-        let relay = Relay::new();
-        let (tx_pc, mut rx_pc) = mpsc::channel(8);
-        let (tx_old, mut rx_old) = mpsc::channel(8);
-        let (tx_new, mut rx_new) = mpsc::channel(8);
-
-        relay.join("r", "pc", HOST, tx_pc).expect("join pc");
-        let old = relay
-            .join("r", "phone", Role::Guest, tx_old)
-            .expect("join phone");
-        assert_eq!(last_devices(&mut rx_old), ["pc"]);
-        let new = relay
-            .join("r", "phone", Role::Guest, tx_new)
-            .expect("rejoin phone");
-        assert_ne!(old, new);
-
-        // The old connection's sender is dropped, so its session ends.
-        assert!(rx_old.recv().await.is_none());
-        assert_eq!(last_devices(&mut rx_new), ["pc"]);
-
-        // A late cleanup of the old session changes nothing anymore.
-        while rx_pc.try_recv().is_ok() {}
-        relay.leave("r", old);
-        assert!(rx_pc.try_recv().is_err());
-        relay.forward("r", new, None, "abc");
-        assert_eq!(
-            text_of(rx_pc.recv().await),
-            r#"{"type":"msg","from":"phone","data":"abc"}"#
-        );
-    }
-}
+mod tests;

@@ -38,6 +38,8 @@
       <button id="new-pairing" type="button" class="secondary" data-i18n="newPairing">New pairing</button>
     </div>
 
+    <ul id="devices" class="devices" hidden></ul>
+
     <section class="card when-paired" hidden>
       <label for="input" data-i18n="sendToPhone">Send to the phone</label>
       <textarea id="input" rows="3" placeholder="Type a text … (Ctrl+Enter sends)" data-i18n-placeholder="placeholderPc"></textarea>
@@ -52,6 +54,10 @@
     </section>
 
     <ul id="history" class="history" aria-live="polite"></ul>
+
+    <div class="toolbar">
+      <button id="clear-history" type="button" class="secondary" hidden data-i18n="clearHistory">Clear history</button>
+    </div>
 
     <footer id="version" class="version" hidden></footer>
   </main>

@@ -15,6 +15,17 @@ const STALE_AFTER_HIDDEN_MS = 30000;
 // Server close codes.
 const CLOSE_REPLACED = 4001;
 const CLOSE_ROOM_FULL = 4002;
+const CLOSE_REMOVED = 4004;
+const CLOSE_ENDED = 4005;
+/** Close codes after which the server will not let this device back in. */
+const BLOCKED_BY_CODE = new Map([
+  [CLOSE_REPLACED, "replaced"],
+  [CLOSE_ROOM_FULL, "full"],
+  [CLOSE_REMOVED, "removed"],
+  [CLOSE_ENDED, "ended"],
+]);
+/** How long ending the pairing waits for the server to confirm it. */
+const END_TIMEOUT_MS = 1000;
 
 /**
  * The PC showing the QR code connects as host and sets the group size
@@ -23,8 +34,10 @@ const CLOSE_ROOM_FULL = 4002;
  *
  * Events:
  *  - "state" { online, blocked } server connection; blocked is null,
- *                               "full" (pairing is full) or
- *                               "replaced" (opened in another tab)
+ *                               "full" (pairing is full),
+ *                               "replaced" (opened in another tab),
+ *                               "removed" (the PC removed this device) or
+ *                               "ended" (the PC ended the pairing)
  *  - "peers" { count, devices } reachable devices (device IDs)
  *  - "text"  { id, from, group, text }  received text (already acknowledged)
  *  - "file"  { id, from, group, name, type, blob }  received file (already acknowledged)
@@ -40,6 +53,7 @@ export class Channel extends EventTarget {
   #deviceId;
   #host;
   #capacity;
+  #removed;
   #key;
   #ws = null;
   #retryMs = RETRY_MIN_MS;
@@ -53,12 +67,14 @@ export class Channel extends EventTarget {
     () => (this.#ws?.bufferedAmount ?? 0) > 0,
   );
 
-  constructor(pairing, deviceId, { host = false, capacity = 2 } = {}) {
+  /** removed: device IDs the host removed earlier in this pairing. */
+  constructor(pairing, deviceId, { host = false, capacity = 2, removed = [] } = {}) {
     super();
     this.#pairing = pairing;
     this.#deviceId = deviceId;
     this.#host = host;
     this.#capacity = capacity;
+    this.#removed = new Set(removed);
     this.#key = keyBytesOf(pairing);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
@@ -84,12 +100,12 @@ export class Channel extends EventTarget {
     ws.onclose = (event) => {
       if (this.#ws !== ws) return;
       this.#ws = null;
-      if (event.code === CLOSE_ROOM_FULL) this.#blocked = "full";
-      if (event.code === CLOSE_REPLACED) this.#blocked = "replaced";
+      this.#blocked = BLOCKED_BY_CODE.get(event.code) ?? this.#blocked;
       this.#lost();
       // No reconnect after "replaced", otherwise two tabs of one device evict
       // each other forever; this tab reconnects once it becomes visible again.
-      if (this.#blocked !== "replaced") this.#scheduleReconnect();
+      // "full" keeps retrying, so the phone gets in once the PC makes room.
+      if (this.#blocked === null || this.#blocked === "full") this.#scheduleReconnect();
     };
   }
 
@@ -104,9 +120,42 @@ export class Channel extends EventTarget {
   setCapacity(capacity) {
     this.#capacity = capacity;
     // While offline, the URL of the next connection carries the value.
-    if (this.#ws?.readyState === WebSocket.OPEN) {
-      this.#ws.send(JSON.stringify({ type: "capacity", n: capacity }));
-    }
+    this.#sendControl({ type: "capacity", n: capacity });
+  }
+
+  /**
+   * Host only: the device is disconnected, refused from now on and no longer
+   * waited for with pending messages.
+   */
+  removeDevice(device) {
+    this.#removed.add(device);
+    this.#sendControl({ type: "remove", device });
+    for (const delivery of this.#outbox.forget(device)) this.#emitDelivery(delivery);
+  }
+
+  /**
+   * Host only: disconnects every device and makes the connected phones forget
+   * the pairing. Resolves once the server confirmed it by closing this
+   * connection too, or after a short wait if it does not answer.
+   */
+  end() {
+    this.#closed = true;
+    clearTimeout(this.#retryTimer);
+    const ws = this.#ws;
+    if (ws?.readyState !== WebSocket.OPEN) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, END_TIMEOUT_MS);
+      ws.addEventListener("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      this.#sendControl({ type: "end" });
+    });
+  }
+
+  /** Takes own messages that are not delivered yet out of the queue. */
+  cancel(ids) {
+    for (const id of ids) this.#outbox.cancel(id);
   }
 
   /**
@@ -126,6 +175,10 @@ export class Channel extends EventTarget {
       this.#outbox.add(id, z, splitParts(bytes), { file, group: { id: group, i, n: encoded.length } });
       return id;
     });
+  }
+
+  #sendControl(frame) {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(frame));
   }
 
   #send(header, body, to) {
@@ -161,9 +214,7 @@ export class Channel extends EventTarget {
     }
     if (header.t === "done") {
       const delivery = this.#outbox.done(header.id, from);
-      if (!delivery) return;
-      this.#emit("delivery", delivery);
-      if (delivery.delivered === delivery.total) this.#emit("ack", { id: header.id });
+      if (delivery) this.#emitDelivery(delivery);
       return;
     }
     if (header.t !== "part" || !Number.isInteger(header.i)) return;
@@ -179,12 +230,21 @@ export class Channel extends EventTarget {
     else this.#emit("text", { id, from, group, text: new TextDecoder().decode(raw) });
   }
 
-  #setPeers(devices) {
+  #emitDelivery(delivery) {
+    this.#emit("delivery", delivery);
+    if (delivery.delivered === delivery.total) this.#emit("ack", { id: delivery.id });
+  }
+
+  #setPeers(listed) {
     // The server only sends a device list once it has let us in.
     if (this.#blocked && this.#ws) {
       this.#blocked = null;
       this.#emitState(true);
     }
+    // The server forgets removals when the room was empty in between, so a
+    // removed device that slipped back in is removed again.
+    const devices = listed.filter((device) => !this.#removed.has(device));
+    for (const device of listed) if (this.#removed.has(device)) this.#sendControl({ type: "remove", device });
     this.#emit("peers", { count: devices.length, devices });
     this.#outbox.setDevices(devices);
   }

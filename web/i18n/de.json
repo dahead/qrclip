@@ -59,5 +59,17 @@
   "previous": "Vorheriges Bild",
   "next": "Nächstes Bild",
   "entryReceiving": "wird empfangen … {received} von {total}",
-  "removeAttachment": "{name} entfernen"
+  "removeAttachment": "{name} entfernen",
+  "clearHistory": "Verlauf leeren",
+  "clearHistoryConfirm": "Alle Einträge von dieser Seite löschen? Empfangene Dateien, die nicht gespeichert wurden, gehen verloren.",
+  "clearHistoryConfirmPending": "Alle Einträge von dieser Seite löschen? Empfangene Dateien, die nicht gespeichert wurden, gehen verloren, und noch nicht angekommene Einträge werden nicht mehr gesendet.",
+  "deleteEntry": "Eintrag löschen",
+  "deleteUndeliveredConfirm": "Dieser Eintrag ist noch nicht angekommen. Löschen und nicht mehr senden?",
+  "removeDevice": "Entfernen",
+  "removeDeviceConfirm": "{name} aus dieser Kopplung entfernen? Um wieder dabei zu sein, muss es den QR-Code erneut scannen.",
+  "deviceConnected": "verbunden",
+  "deviceAway": "abwesend",
+  "unpairedExpired": "Die Kopplung wurde von diesem Smartphone gelöscht, weil der PC 24 Stunden lang nicht erreichbar war.",
+  "unpairedRemoved": "Der PC hat dieses Smartphone aus der Kopplung entfernt.",
+  "unpairedEnded": "Der PC hat die Kopplung beendet."
 }

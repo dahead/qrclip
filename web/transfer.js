@@ -62,6 +62,36 @@ export class Outbox {
     this.pump();
   }
 
+  /**
+   * Stops waiting for a device that left the pairing for good. Returns the
+   * new delivery state { id, delivered, total } of every message that was
+   * still meant for it. A message left without any target waits for the next
+   * device, like one queued before anyone was there.
+   */
+  forget(device) {
+    this.#members.delete(device);
+    this.#devices = this.#devices.filter((d) => d !== device);
+    const changed = [];
+    for (const msg of [...this.#queue]) {
+      if (!msg.targets?.delete(device)) continue;
+      if (msg.targets.size === 0) {
+        msg.targets = null;
+        this.#assignTargets(msg);
+        continue;
+      }
+      changed.push(this.#delivery(msg));
+    }
+    this.pump();
+    return changed;
+  }
+
+  /** Drops a message that is not delivered yet; parts already sent stay incomplete at the receiver. */
+  cancel(id) {
+    const at = this.#queue.findIndex((m) => m.id === id);
+    if (at >= 0) this.#queue.splice(at, 1);
+    this.pump();
+  }
+
   /** Returns the progress, or null. */
   ack(id, i, from) {
     const msg = this.#find(id);
@@ -83,11 +113,17 @@ export class Outbox {
     const target = msg?.targets?.get(from);
     if (!target || target.done) return null;
     target.done = true;
+    const delivery = this.#delivery(msg);
+    this.pump();
+    return delivery;
+  }
+
+  /** Also takes the message out of the queue once every target has it. */
+  #delivery(msg) {
     const total = msg.targets.size;
     const delivered = [...msg.targets.values()].filter((t) => t.done).length;
     if (delivered === total) this.#queue.splice(this.#queue.indexOf(msg), 1);
-    this.pump();
-    return { id, delivered, total };
+    return { id: msg.id, delivered, total };
   }
 
   pump() {

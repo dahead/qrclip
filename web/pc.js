@@ -2,6 +2,7 @@
 
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
+import { el } from "./history.js";
 import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
@@ -14,6 +15,9 @@ const DEVICE_KEY = "qrclip.device";
 const ADDRESS_KEY = "qrclip.address";
 // Group size including the PC; belongs to the pairing, hence sessionStorage like it.
 const CAPACITY_KEY = "qrclip.capacity";
+// Devices removed from this pairing; the server forgets them when the room is
+// empty in between, so the PC keeps the list for as long as the pairing lives.
+const REMOVED_KEY = "qrclip.removed";
 const DEFAULT_CAPACITY = 2;
 const MAX_CAPACITY = 8;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -78,9 +82,50 @@ function showVersion(version) {
   $("version").hidden = false;
 }
 
-function loadCapacity() {
-  const stored = Number(sessionStorage.getItem(CAPACITY_KEY));
-  return Number.isInteger(stored) && stored >= DEFAULT_CAPACITY && stored <= MAX_CAPACITY ? stored : DEFAULT_CAPACITY;
+/** How many devices may join the pairing, the PC included. */
+class GroupSize {
+  #value;
+  onChange = () => {};
+
+  constructor() {
+    const stored = Number(sessionStorage.getItem(CAPACITY_KEY));
+    this.#value = Number.isInteger(stored) && stored >= DEFAULT_CAPACITY && stored <= MAX_CAPACITY ? stored : DEFAULT_CAPACITY;
+  }
+
+  get value() {
+    return this.#value;
+  }
+
+  get canGrow() {
+    return this.#value < MAX_CAPACITY;
+  }
+
+  grow(channel) {
+    this.#set(channel, this.#value + 1);
+  }
+
+  /** A removed device gives its seat back, so nobody takes it unnoticed. */
+  shrink(channel) {
+    this.#set(channel, this.#value - 1);
+  }
+
+  #set(channel, value) {
+    const clamped = Math.min(MAX_CAPACITY, Math.max(DEFAULT_CAPACITY, value));
+    if (clamped === this.#value) return;
+    this.#value = clamped;
+    sessionStorage.setItem(CAPACITY_KEY, String(clamped));
+    channel.setCapacity(clamped);
+    this.onChange();
+  }
+}
+
+function loadRemoved() {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(REMOVED_KEY));
+    return Array.isArray(list) ? list.filter((device) => typeof device === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -88,7 +133,7 @@ function loadCapacity() {
  * code only gets in the way then. After that only the user brings it back,
  * even if a phone briefly loses its connection.
  */
-function setupQrToggle(channel, capacity) {
+function setupQrToggle(channel, size) {
   const box = $("pairing");
   const toggle = $("toggle-qr");
   const setVisible = (visible) => {
@@ -98,7 +143,7 @@ function setupQrToggle(channel, capacity) {
   toggle.addEventListener("click", () => setVisible(box.hidden));
   channel.addEventListener("peers", ({ detail }) => {
     if (detail.count === 0) setVisible(true);
-    else if (detail.count >= capacity() - 1) setVisible(false);
+    else if (detail.count >= size.value - 1) setVisible(false);
   });
   return { show: () => setVisible(true) };
 }
@@ -108,54 +153,108 @@ function setupQrToggle(channel, capacity) {
  * Without this click the pairing stays strictly 1:1, so nobody can sneak in
  * with a photographed code.
  */
-function setupAddDevice(channel, state, qr) {
+function setupAddDevice(channel, size, qr) {
   const button = $("add-device");
-  const render = () => (button.hidden = state.capacity >= MAX_CAPACITY);
+  const render = () => (button.hidden = !size.canGrow);
+  size.onChange = render;
   button.addEventListener("click", () => {
-    if (state.capacity >= MAX_CAPACITY) return;
-    state.capacity++;
-    sessionStorage.setItem(CAPACITY_KEY, String(state.capacity));
-    channel.setCapacity(state.capacity);
-    render();
+    if (!size.canGrow) return;
+    size.grow(channel);
     qr.show();
   });
   render();
 }
 
-/** Numbers phones in the order they show up. */
-function phoneNames(channel) {
-  const numbers = new Map();
-  channel.addEventListener("peers", ({ detail }) => {
-    for (const device of detail.devices) if (!numbers.has(device)) numbers.set(device, numbers.size + 1);
-  });
-  // With a single phone a name is pointless.
-  return (device) => (numbers.size > 1 && numbers.has(device) ? t("phoneN", { n: numbers.get(device) }) : null);
+/**
+ * The phones of this pairing, numbered in the order they show up. A phone
+ * that is away stays listed, because messages keep waiting for it until it
+ * returns or is removed.
+ */
+class Roster {
+  #list;
+  #onRemove;
+  #numbers = new Map();
+  #next = 1;
+  #connected = new Set();
+
+  /** onRemove(device) runs once the user confirmed removing a phone. */
+  constructor(channel, list, onRemove) {
+    this.#list = list;
+    this.#onRemove = onRemove;
+    channel.addEventListener("peers", ({ detail }) => {
+      this.#connected = new Set(detail.devices);
+      for (const device of detail.devices) if (!this.#numbers.has(device)) this.#numbers.set(device, this.#next++);
+      this.#render();
+    });
+  }
+
+  /** Sender name for the history; with a single phone a name is pointless. */
+  nameOf(device) {
+    return this.#numbers.size > 1 && this.#numbers.has(device) ? this.#label(device) : null;
+  }
+
+  #label(device) {
+    return t("phoneN", { n: this.#numbers.get(device) });
+  }
+
+  #remove(device) {
+    if (!confirm(t("removeDeviceConfirm", { name: this.#label(device) }))) return;
+    this.#numbers.delete(device);
+    this.#connected.delete(device);
+    this.#onRemove(device);
+    this.#render();
+  }
+
+  #render() {
+    const items = [...this.#numbers.keys()].map((device) => {
+      const connected = this.#connected.has(device);
+      const state = el("span", "device-state", connected ? t("deviceConnected") : t("deviceAway"));
+      state.dataset.kind = connected ? "ok" : "wait";
+      const button = el("button", "secondary", t("removeDevice"));
+      button.type = "button";
+      button.addEventListener("click", () => this.#remove(device));
+      const item = el("li", "device");
+      item.append(el("span", "device-name", this.#label(device)), state, button);
+      return item;
+    });
+    this.#list.replaceChildren(...items);
+    this.#list.hidden = items.length === 0;
+  }
 }
 
 async function main() {
   await initI18n();
   const pairing = loadOrCreatePairing();
-  const state = { capacity: loadCapacity() };
-  const channel = new Channel(pairing, deviceIdFrom(sessionStorage, DEVICE_KEY), { host: true, capacity: state.capacity });
-  const senderName = phoneNames(channel);
+  const size = new GroupSize();
+  const removed = loadRemoved();
+  const channel = new Channel(pairing, deviceIdFrom(sessionStorage, DEVICE_KEY), { host: true, capacity: size.value, removed });
+  const roster = new Roster(channel, $("devices"), (device) => {
+    removed.push(device);
+    sessionStorage.setItem(REMOVED_KEY, JSON.stringify(removed));
+    channel.removeDevice(device);
+    size.shrink(channel);
+  });
 
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), t("peerPhone"));
   const { addFiles } = attachConversation(
     channel,
-    { input: $("input"), attachments: $("attachments"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), error: $("error") },
-    { autoCopy: true, peerName: t("peerPhone"), senderName },
+    { input: $("input"), attachments: $("attachments"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), clearButton: $("clear-history"), error: $("error") },
+    { autoCopy: true, peerName: t("peerPhone"), senderName: (device) => roster.nameOf(device) },
   );
   // Focus the text field, so Ctrl+Enter sends what was just dropped or pasted.
   attachFileDropAndPaste((files) => {
     addFiles(files);
     $("input").focus();
   });
-  const qr = setupQrToggle(channel, () => state.capacity);
-  setupAddDevice(channel, state, qr);
-  $("new-pairing").addEventListener("click", () => {
+  const qr = setupQrToggle(channel, size);
+  setupAddDevice(channel, size, qr);
+  $("new-pairing").addEventListener("click", async () => {
+    // Connected phones are told to forget the old key before it is replaced.
+    await channel.end();
     sessionStorage.removeItem(STORAGE_KEY);
     sessionStorage.removeItem(CAPACITY_KEY);
+    sessionStorage.removeItem(REMOVED_KEY);
     location.reload();
   });
 

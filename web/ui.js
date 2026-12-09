@@ -92,18 +92,49 @@ class AttachmentTray {
  */
 export function attachConversation(
   channel,
-  { input, attachments, sendButton, fileButton, fileInput, history, error },
+  { input, attachments, sendButton, fileButton, fileInput, history, clearButton, error },
   { autoCopy, peerName, senderName = () => null },
 ) {
   // Own messages not yet delivered: message id -> { sending, message }, where
-  // sending is { card, messages } for one press of Send and message one of its
-  // messages as { weight, fraction, delivery, done }.
+  // sending is { card, ids, messages } for one press of Send and message one
+  // of its messages as { weight, fraction, delivery, done }.
   const pending = new Map();
   const unfinished = new Set();
+  // Every entry on the page -> its sending for own entries, null for received ones.
+  const cards = new Map();
   // Groups still missing parts: sender and group id -> { card, received, copied }.
   const incoming = new Map();
   const tray = new AttachmentTray(attachments);
   let peers = 0;
+
+  const show = (card, sending = null) => {
+    cards.set(card, sending);
+    history.prepend(card.item);
+    clearButton.hidden = false;
+  };
+
+  /** An own entry that is still on its way is also taken out of the send queue. */
+  const drop = (card) => {
+    const sending = cards.get(card);
+    if (sending && unfinished.delete(sending)) {
+      channel.cancel(sending.ids);
+      for (const id of sending.ids) pending.delete(id);
+    }
+    cards.delete(card);
+    card.dispose();
+    clearButton.hidden = cards.size === 0;
+  };
+
+  const requestDelete = (card) => {
+    if (unfinished.has(cards.get(card)) && !confirm(t("deleteUndeliveredConfirm"))) return;
+    drop(card);
+  };
+
+  clearButton.addEventListener("click", () => {
+    const question = unfinished.size > 0 ? t("clearHistoryConfirmPending") : t("clearHistoryConfirm");
+    if (!confirm(question)) return;
+    for (const card of [...cards.keys()]) drop(card);
+  });
 
   const describe = ({ messages }) => {
     if (messages.every((m) => m.done)) return t("entryDelivered");
@@ -136,9 +167,10 @@ export function attachConversation(
     const key = `${from} ${group.id}`;
     let entry = incoming.get(key);
     if (!entry || (isText && entry.card.hasText)) {
-      entry = { card: new Card("in"), received: 0, copied: false };
+      const card = new Card("in", () => requestDelete(card));
+      entry = { card, received: 0, copied: false };
       incoming.set(key, entry);
-      history.prepend(entry.card.item);
+      show(card);
     }
     entry.received++;
     const complete = entry.received >= group.size;
@@ -186,16 +218,16 @@ export function attachConversation(
         error.textContent = t("textTooLong", { mb: MAX_MB });
         return;
       }
-      const card = new Card("out");
+      const card = new Card("out", () => requestDelete(card));
       if (text) card.addText(text, 0);
       files.forEach((file, i) => card.addFile({ name: file.name, type: file.type, blob: file }, i + 1));
       // Rough sizes are enough to weigh the progress of each message.
       const weights = [...(text ? [text.length] : []), ...files.map((file) => file.size)];
-      const sending = { card, messages: weights.map((bytes) => ({ weight: Math.max(1, bytes), fraction: 0, delivery: null, done: false })) };
+      const sending = { card, ids, messages: weights.map((bytes) => ({ weight: Math.max(1, bytes), fraction: 0, delivery: null, done: false })) };
       ids.forEach((id, i) => pending.set(id, { sending, message: sending.messages[i] }));
       unfinished.add(sending);
       refresh(sending);
-      history.prepend(card.item);
+      show(card, sending);
       input.value = "";
       fitInput();
       tray.clear();
@@ -255,7 +287,7 @@ export function attachConversation(
   channel.addEventListener("text", async ({ detail }) => {
     const { entry, label } = cardFor(detail, true);
     entry.card.addText(detail.text, detail.group.index);
-    if (autoCopy && document.hasFocus() && (await copyText(detail.text))) {
+    if (autoCopy && !entry.card.disposed && document.hasFocus() && (await copyText(detail.text))) {
       entry.copied = true;
       label();
     }
