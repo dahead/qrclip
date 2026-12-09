@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="qrclip" width="310"></p>
+
 # qrclip
 
 Text vom Smartphone an den PC senden, ohne Abtippen: Die PC-Seite zeigt einen
