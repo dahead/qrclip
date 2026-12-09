@@ -21,8 +21,19 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **4. Key rotation:** new pairing with a new key without the phone having to
       scan again (hand the new key over the existing channel).
 - [ ] **5. HTTPS directly in the server** (rustls) or a guide for a reverse proxy.
-      That would enable `navigator.clipboard` and an installable web app with
-      "Share → QR-Clip" (Web Share Target) on the phone.
+      The goal is what browsers allow only on HTTPS pages:
+      - live QR scanning on the phone page (`getUserMedia`): hold the camera at
+        the code and it pairs, instead of taking a photo and confirming it;
+      - a page that nobody in the same network can tamper with to steal the key
+        (plain HTTP protects the messages, but not the delivered JavaScript);
+      - `navigator.clipboard`, e.g. for a paste button;
+      - an installable web app with "Share → QR-Clip" (Web Share Target) on
+        the phone.
+
+      Open question: no public CA issues certificates for LAN addresses, and a
+      self-signed one shows a warning page on the phone, so plain HTTP stays the
+      default in the LAN and these features appear only where the page runs on
+      HTTPS.
 - [ ] **6. Connection limit per IP address** in the server.
 - [ ] **11. Confirm the pairing with a short code:** both sides show 4 characters
       or emojis derived from the key and the device IDs, so it is visible
