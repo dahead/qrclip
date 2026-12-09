@@ -18,7 +18,10 @@
     </header>
 
     <section id="pairing" class="card pairing">
-      <p data-i18n="scanHint">Scan with your phone's camera app:</p>
+      <div class="pairing-intro">
+        <h2 data-i18n="pairTitle">Share texts and files between your phone and this PC</h2>
+        <p data-i18n="scanHint">Scan the code with your phone's camera.</p>
+      </div>
       <div id="qr" class="qr" role="img" aria-label="QR code for pairing" data-i18n-aria-label="qrLabel"></div>
       <p id="address-hint" class="hint" hidden data-i18n="addressHint">Choose the network your phone is on:</p>
       <select id="address" hidden></select>
@@ -26,6 +29,7 @@
         <summary data-i18n="showLink">Show link</summary>
         <code id="pair-link" class="pair-link"></code>
       </details>
+      <p class="pairing-note" data-i18n="privacyNote">End-to-end encrypted · nothing is stored on the server</p>
     </section>
 
     <div class="toolbar when-paired" hidden>
