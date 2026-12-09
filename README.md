@@ -44,14 +44,16 @@ Details:
 ## Server
 
 ```
-qrclip [--listen ADDR:PORT] [--public-url URL] [--browser | --no-browser]
+qrclip [--listen ADDR:PORT] [--public-url URL] [--no-mdns] [--browser | --no-browser]
 ```
 
 | Option | Environment | Default | Purpose |
 |---|---|---|---|
 | `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code |
+| `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
 | `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page at startup |
+| `--version` | – | – | Show the version |
 
 The QR code needs an address the phone can reach. The PC page offers the
 server's LAN addresses and the name `qrclip.local`; pick the network your
@@ -64,6 +66,19 @@ install -m 755 qrclip /usr/local/bin/qrclip
 install -m 644 deploy/qrclip.service /etc/systemd/system/qrclip.service
 systemctl daemon-reload && systemctl enable --now qrclip
 ```
+
+**Proxmox container:** run as root on the Proxmox host. It creates a small
+Debian container with qrclip as a service and prints the address to open on
+the PC, so no PC has to run the server.
+
+```sh
+curl -fsSLO https://codeberg.org/dahead/qrclip/raw/branch/main/deploy/proxmox.sh
+bash proxmox.sh              # new container
+CTID=120 bash proxmox.sh     # update qrclip in container 120
+```
+
+Settings: `CTID`, `VERSION`, `CT_HOSTNAME`, `STORAGE` (default `local-lvm`),
+`TEMPLATE_STORAGE` (`local`), `BRIDGE` (`vmbr0`).
 
 **Behind Caddy with HTTPS:**
 

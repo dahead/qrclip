@@ -15,7 +15,7 @@ use axum::Router;
 use axum::middleware;
 use axum::routing::get;
 
-use config::{Config, ConfigError};
+use config::{Config, ConfigError, LanAnnouncement};
 use info::{InfoState, VERSION};
 use instance::Occupant;
 use mdns::Announcement;
@@ -27,6 +27,10 @@ async fn main() -> ExitCode {
         Ok(config) => config,
         Err(ConfigError::HelpRequested) => {
             print!("{}", config::USAGE);
+            return ExitCode::SUCCESS;
+        }
+        Err(ConfigError::VersionRequested) => {
+            println!("qrclip {VERSION}");
             return ExitCode::SUCCESS;
         }
         Err(err) => {
@@ -59,9 +63,11 @@ async fn run(config: Config) -> std::io::Result<()> {
     };
     let port = listener.local_addr()?.port();
     // A configured public address replaces everything the LAN could offer.
-    let announcement = match config.public_url {
-        Some(_) => None,
-        None => Announcement::start(config.listen.ip(), port).map(Arc::new),
+    let announcement = match (&config.public_url, config.lan_announcement) {
+        (Some(_), _) | (None, LanAnnouncement::Silent) => None,
+        (None, LanAnnouncement::Announce) => {
+            Announcement::start(config.listen.ip(), port).map(Arc::new)
+        }
     };
     print_start_banner(&config, port, announcement.as_deref());
     if config.open_browser {

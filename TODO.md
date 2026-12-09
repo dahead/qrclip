@@ -15,7 +15,7 @@ they are never reassigned, so gaps appear when items are done or dropped.
 
 - [ ] **2. Catch up on auto-copy:** If a text arrives while the PC tab is in the
       background, put it on the clipboard at the next focus. Plus a counter in
-      the tab title, e.g. "(1) QR-Clip".
+      the tab title, e.g. "(1) qrclip".
 - [ ] **3. Ctrl+V on the PC sends directly**, without clicking into the input
       field first (can be turned off).
 - [ ] **4. Key rotation:** new pairing with a new key without the phone having to
@@ -27,7 +27,7 @@ they are never reassigned, so gaps appear when items are done or dropped.
       - a page that nobody in the same network can tamper with to steal the key
         (plain HTTP protects the messages, but not the delivered JavaScript);
       - `navigator.clipboard`, e.g. for a paste button;
-      - an installable web app with "Share → QR-Clip" (Web Share Target) on
+      - an installable web app with "Share → qrclip" (Web Share Target) on
         the phone.
 
       Open question: no public CA issues certificates for LAN addresses, and a

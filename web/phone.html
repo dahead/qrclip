@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title data-i18n="titlePhone">QR-Clip</title>
+  <title data-i18n="titlePhone">qrclip</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/vendor/nacl-fast.min.js"></script>
@@ -12,19 +12,19 @@
 <body>
   <main>
     <header>
-      <h1><img class="logo" src="/assets/logo.svg" alt="QR-Clip" width="93" height="36"></h1>
+      <h1><img class="logo" src="/assets/logo.svg" alt="qrclip" width="93" height="36"></h1>
     </header>
 
     <section id="unpaired" class="card" hidden>
       <p id="unpaired-reason" hidden></p>
-      <p data-i18n="unpaired">Not paired. Open the QR-Clip page on your PC and scan its QR code.</p>
+      <p data-i18n="unpaired">Not paired. Open the qrclip page on your PC and scan its QR code.</p>
       <div id="scan-unpaired" class="scan"></div>
     </section>
 
     <div id="paired" class="stack" hidden>
       <p id="status" class="status" data-kind="wait" data-i18n="connecting">Connecting …</p>
       <section class="card when-unpaired" hidden>
-        <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the QR-Clip page still open on the PC? If it shows a new QR code, scan it again.</p>
+        <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the qrclip page still open on the PC? If it shows a new QR code, scan it again.</p>
         <div id="scan-away" class="scan"></div>
       </section>
 

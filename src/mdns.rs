@@ -11,7 +11,7 @@ const PREFERRED_LABEL: &str = "qrclip";
 const DOMAIN: &str = "local";
 /// Makes the server show up in network browsers as a web page.
 const SERVICE_TYPE: &str = "_http._tcp.local.";
-const INSTANCE_NAME: &str = "QR-Clip";
+const INSTANCE_NAME: &str = "qrclip";
 /// Long enough for the goodbye packets, short enough not to delay quitting.
 const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 

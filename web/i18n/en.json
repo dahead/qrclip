@@ -1,6 +1,6 @@
 {
-  "titlePc": "QR-Clip – PC",
-  "titlePhone": "QR-Clip",
+  "titlePc": "qrclip – PC",
+  "titlePhone": "qrclip",
   "starting": "Starting …",
   "connecting": "Connecting …",
   "pairTitle": "Share texts and files between your phone and this PC",
@@ -22,8 +22,8 @@
   "file": "File",
   "send": "Send",
   "unpair": "Unpair",
-  "unpaired": "Not paired. Open the QR-Clip page on your PC and scan its QR code.",
-  "pcAway": "The PC is not connected right now. Is the QR-Clip page still open on the PC? If it shows a new QR code, scan it again.",
+  "unpaired": "Not paired. Open the qrclip page on your PC and scan its QR code.",
+  "pcAway": "The PC is not connected right now. Is the qrclip page still open on the PC? If it shows a new QR code, scan it again.",
   "peerPhone": "the phone",
   "peerPc": "the PC",
   "statusConnected": "Connected to {peer}",
@@ -84,5 +84,5 @@
   "scanCode": "Take photo of code",
   "scanReading": "Reading code …",
   "scanNoCode": "No QR code found. Move closer and take the photo again.",
-  "scanForeignCode": "This is not a QR-Clip code."
+  "scanForeignCode": "This is not a qrclip code."
 }

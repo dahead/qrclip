@@ -96,7 +96,7 @@ const ScanFailure = Object.freeze({
 /** Three finder squares and a few dots: reads as a QR code at icon size. */
 const QR_ICON_PATH = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h.01M19.5 15h.01M15 19.5h.01M19.5 19.5h.01";
 
-/** The link a QR-Clip code holds, or null for any other content. */
+/** The link a qrclip code holds, or null for any other content. */
 function pairingLinkFrom(text) {
   let url;
   try {
