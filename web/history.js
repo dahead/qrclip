@@ -186,7 +186,9 @@ export class Card {
     this.#delete.title = t("deleteEntry");
     this.#delete.setAttribute("aria-label", t("deleteEntry"));
     this.#delete.addEventListener("click", onDelete);
-    this.#meta.append(this.#info, this.#delete);
+    // Delete sits at the far left, away from the save and copy controls at
+    // the right edge, so a thumb on a phone does not hit it by accident.
+    this.#meta.append(this.#delete, this.#info);
     this.item.append(this.#parts, this.#meta);
   }
 
@@ -238,7 +240,7 @@ export class Card {
       button.textContent = (await copyText(text)) ? t("copied") : t("copyFailed");
       setTimeout(() => (button.textContent = t("copy")), 1500);
     });
-    this.#delete.before(button);
+    this.#meta.append(button);
   }
 
   /**

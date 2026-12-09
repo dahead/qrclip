@@ -39,16 +39,23 @@ async function fetchServerInfo() {
   } catch {
     // Without info the current address is used.
   }
-  return { public_url: null, lan: [], version: null };
+  return { public_url: null, lan: [], local_url: null, version: null };
 }
 
-/** Addresses under which the phone can reach the server, preferred first. */
+/**
+ * Addresses under which the phone can reach the server, preferred first. The
+ * mDNS name comes last: it survives a change of the PC's IP address, but some
+ * phones and Wi-Fi networks cannot resolve it, so it is never the default.
+ */
 function candidateAddresses(info) {
   const only = (url) => [{ url, label: url }];
   if (info.public_url) return only(info.public_url);
-  if (!LOOPBACK_HOSTS.has(location.hostname)) return only(location.origin);
-  if (info.lan.length === 0) return only(location.origin);
-  return info.lan.map(({ url, interface: name }) => ({ url, label: name ? `${name} – ${url}` : url }));
+  const direct =
+    !LOOPBACK_HOSTS.has(location.hostname) || info.lan.length === 0
+      ? only(location.origin)
+      : info.lan.map(({ url, interface: name }) => ({ url, label: name ? `${name} – ${url}` : url }));
+  const named = info.local_url && !direct.some(({ url }) => url === info.local_url);
+  return named ? [...direct, { url: info.local_url, label: t("addressLocalName", { url: info.local_url }) }] : direct;
 }
 
 function renderQr(url) {
@@ -104,6 +111,18 @@ class GroupSize {
     this.#set(channel, this.#value + 1);
   }
 
+  /**
+   * Seats nobody has taken yet. The very first seat does not count: without
+   * it there would be no pairing at all, so it cannot be closed either.
+   */
+  openSeats(phones) {
+    return Math.max(0, this.#value - Math.max(DEFAULT_CAPACITY, phones + 1));
+  }
+
+  closeOpenSeats(channel, phones) {
+    this.#set(channel, phones + 1);
+  }
+
   /** A removed device gives its seat back, so nobody takes it unnoticed. */
   shrink(channel) {
     this.#set(channel, this.#value - 1);
@@ -145,22 +164,34 @@ function setupQrToggle(channel, size) {
     if (detail.count === 0) setVisible(true);
     else if (detail.count >= size.value - 1) setVisible(false);
   });
-  return { show: () => setVisible(true) };
+  return { show: () => setVisible(true), hide: () => setVisible(false) };
 }
 
 /**
- * "+ Add device" admits one more phone and shows the (unchanged) QR code.
- * Without this click the pairing stays strictly 1:1, so nobody can sneak in
- * with a photographed code.
+ * One button with two states. Idle, it admits one more phone and shows the
+ * (unchanged) QR code; without this click the pairing stays closed, so nobody
+ * can sneak in with a photographed code. While a seat is open it says so and
+ * a click closes the seat again, so an open seat is never left behind unseen.
  */
-function setupAddDevice(channel, size, qr) {
+function setupAddDevice(channel, size, roster, qr) {
   const button = $("add-device");
-  const render = () => (button.hidden = !size.canGrow);
+  const render = () => {
+    const open = size.openSeats(roster.count);
+    button.classList.toggle("waiting", open > 0);
+    button.textContent = open > 0 ? t("addDeviceWaiting", { n: open }) : t("addDevice");
+    button.title = open > 0 ? t("addDeviceWaitingHint") : "";
+    button.hidden = open === 0 && !size.canGrow;
+  };
   size.onChange = render;
+  roster.onChange = render;
   button.addEventListener("click", () => {
-    if (!size.canGrow) return;
-    size.grow(channel);
-    qr.show();
+    if (size.openSeats(roster.count) > 0) {
+      size.closeOpenSeats(channel, roster.count);
+      qr.hide();
+    } else if (size.canGrow) {
+      size.grow(channel);
+      qr.show();
+    }
   });
   render();
 }
@@ -176,6 +207,7 @@ class Roster {
   #numbers = new Map();
   #next = 1;
   #connected = new Set();
+  onChange = () => {};
 
   /** onRemove(device) runs once the user confirmed removing a phone. */
   constructor(channel, list, onRemove) {
@@ -186,6 +218,11 @@ class Roster {
       for (const device of detail.devices) if (!this.#numbers.has(device)) this.#numbers.set(device, this.#next++);
       this.#render();
     });
+  }
+
+  /** Phones that hold a seat, connected or away. */
+  get count() {
+    return this.#numbers.size;
   }
 
   /** Sender name for the history; with a single phone a name is pointless. */
@@ -219,6 +256,7 @@ class Roster {
     });
     this.#list.replaceChildren(...items);
     this.#list.hidden = items.length === 0;
+    this.onChange();
   }
 }
 
@@ -248,7 +286,7 @@ async function main() {
     $("input").focus();
   });
   const qr = setupQrToggle(channel, size);
-  setupAddDevice(channel, size, qr);
+  setupAddDevice(channel, size, roster, qr);
   $("new-pairing").addEventListener("click", async () => {
     // Connected phones are told to forget the old key before it is replaced.
     await channel.end();

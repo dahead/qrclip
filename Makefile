@@ -1,9 +1,12 @@
 # Build and release of qrclip.
 #
 #   make build     release build for this system (target/release/qrclip)
+#   make rebuild   throw away all build output, then build from scratch
 #   make check     fmt, clippy and tests
 #   make dist      release archives for all targets in DIST_TARGETS into dist/
 #   make publish   build dist, set and push tag v$(VERSION), create the Codeberg release
+#   make clear     remove the debug build output (by far the largest part of target/)
+#   make clean     remove all build output and dist/
 #
 # More platforms: add the target triple to DIST_TARGETS, e.g.
 #   make dist DIST_TARGETS="x86_64-unknown-linux-musl aarch64-apple-darwin"
@@ -19,10 +22,14 @@ DIST_TARGETS ?= x86_64-unknown-linux-musl x86_64-pc-windows-gnu
 # zig brings its own cross linker.
 ZIGBUILD_TARGETS := aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin
 
-.PHONY: build check dist publish clean $(DIST_TARGETS)
+.PHONY: build rebuild check dist publish clear clean $(DIST_TARGETS)
 
 build:
 	cargo build --release
+
+rebuild:
+	cargo clean
+	$(MAKE) --no-print-directory build
 
 check:
 	cargo fmt --check
@@ -52,6 +59,10 @@ $(DIST_TARGETS):
 
 publish: dist
 	./deploy/publish.sh "$(TAG)" $(DIST)
+
+# Debug output of the host and of every cross target; release builds stay.
+clear:
+	rm -rf target/debug target/*/debug
 
 clean:
 	rm -rf $(DIST)

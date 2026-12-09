@@ -67,6 +67,14 @@ If the page is opened via `localhost` on the server itself, it lets you pick
 one of the server's LAN addresses for the QR code. The likeliest one comes
 first (VPN and virtual adapters last), and the page remembers your choice.
 
+The server also announces itself in the LAN as `qrclip.local` (mDNS), offered
+as the last entry of that choice. A QR code built on the name keeps working
+when the PC gets another IP address, so the phone does not have to scan again.
+Some phones (older Android) and Wi-Fi networks that block multicast cannot
+resolve the name; pick an IP address then. If the name is already taken in the
+LAN, a numbered one such as `qrclip-2.local` is used. Nothing is announced with
+`--public-url` or when the server listens on localhost only.
+
 **Linux (systemd):**
 
 ```sh

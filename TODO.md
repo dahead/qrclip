@@ -24,8 +24,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
       That would enable `navigator.clipboard` and an installable web app with
       "Share → QR-Clip" (Web Share Target) on the phone.
 - [ ] **6. Connection limit per IP address** in the server.
-- [ ] **7. Cancel pending texts:** a button on the history entry to take a text
-      that has not been delivered yet out of the queue.
 - [ ] **11. Confirm the pairing with a short code:** both sides show 4 characters
       or emojis derived from the key and the device IDs, so it is visible
       *which* device is in the room, not just how many.
@@ -36,8 +34,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
       on the receiving side.
 - [ ] **15. Direct connection via WebRTC** in the LAN with the relay as fallback.
       Large rework, only worth it together with streaming large files.
-- [ ] **16. mDNS name** (`qrclip.local`), so the QR code survives a change of the
-      PC's IP address.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.

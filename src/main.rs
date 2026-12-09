@@ -3,6 +3,7 @@ mod config;
 mod desktop;
 mod info;
 mod instance;
+mod mdns;
 mod relay;
 mod ws;
 
@@ -17,6 +18,7 @@ use axum::routing::get;
 use config::{Config, ConfigError};
 use info::{InfoState, VERSION};
 use instance::Occupant;
+use mdns::Announcement;
 use relay::Relay;
 
 #[tokio::main]
@@ -56,7 +58,12 @@ async fn run(config: Config) -> std::io::Result<()> {
         Err(err) => return Err(err),
     };
     let port = listener.local_addr()?.port();
-    print_start_banner(&config, port);
+    // A configured public address replaces everything the LAN could offer.
+    let announcement = match config.public_url {
+        Some(_) => None,
+        None => Announcement::start(config.listen.ip(), port),
+    };
+    print_start_banner(&config, port, announcement.as_ref());
     if config.open_browser {
         desktop::open_browser(&browser_url(&config, port));
     }
@@ -64,19 +71,27 @@ async fn run(config: Config) -> std::io::Result<()> {
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
         port,
+        announcement,
     });
 
     let app = Router::new()
         .route("/", get(assets::pc_page))
         .route("/s", get(assets::phone_page))
         .route("/assets/{*name}", get(assets::file))
-        .route("/api/info", get(info::handler).with_state(info_state))
+        .route(
+            "/api/info",
+            get(info::handler).with_state(Arc::clone(&info_state)),
+        )
         .route("/ws/{room}", get(ws::handler).with_state(Relay::new()))
         .layer(middleware::from_fn(assets::security_headers));
 
-    axum::serve(listener, app)
+    let served = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
-        .await
+        .await;
+    if let Some(announcement) = Arc::into_inner(info_state).and_then(|state| state.announcement) {
+        announcement.stop();
+    }
+    served
 }
 
 /// If the same version already runs on the port, just open its page, so a
@@ -123,7 +138,7 @@ fn browser_url(config: &Config, port: u16) -> String {
     }
 }
 
-fn print_start_banner(config: &Config, port: u16) {
+fn print_start_banner(config: &Config, port: u16, announcement: Option<&Announcement>) {
     println!("qrclip {VERSION} listening on {}", config.listen);
     match &config.public_url {
         Some(url) => println!("  Public address: {url}"),
@@ -132,6 +147,9 @@ fn print_start_banner(config: &Config, port: u16) {
             println!("    http://localhost:{port}");
             for addr in info::lan_addresses() {
                 println!("    http://{}:{port}  ({})", addr.ip, addr.interface);
+            }
+            if let Some(announcement) = announcement {
+                println!("    {}  (mDNS name)", announcement.name().http_url(port));
             }
         }
     }

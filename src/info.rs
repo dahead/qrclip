@@ -8,6 +8,8 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 
+use crate::mdns::Announcement;
+
 /// Shown on the PC page; also lets a second start recognize an older running instance.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -17,6 +19,9 @@ pub struct ServerInfo {
     pub public_url: Option<String>,
     /// Most likely first.
     pub lan: Vec<LanEntry>,
+    /// Address by mDNS name; unlike the LAN addresses it survives a change of
+    /// the PC's IP address, but not every phone and Wi-Fi resolves it.
+    pub local_url: Option<String>,
     pub version: &'static str,
 }
 
@@ -30,6 +35,7 @@ pub struct LanEntry {
 pub struct InfoState {
     pub public_url: Option<String>,
     pub port: u16,
+    pub announcement: Option<Announcement>,
 }
 
 pub struct LanAddress {
@@ -49,9 +55,14 @@ pub async fn handler(State(state): State<Arc<InfoState>>) -> Json<ServerInfo> {
             })
             .collect()
     };
+    let local_url = match (&state.public_url, &state.announcement) {
+        (None, Some(announcement)) => Some(announcement.name().http_url(state.port)),
+        _ => None,
+    };
     Json(ServerInfo {
         public_url: state.public_url.clone(),
         lan,
+        local_url,
         version: VERSION,
     })
 }
