@@ -31,7 +31,7 @@ async function fetchServerInfo() {
   } catch {
     // Ohne Info wird die aktuelle Adresse verwendet.
   }
-  return { public_url: null, lan: [] };
+  return { public_url: null, lan: [], version: null };
 }
 
 /** Adressen, unter denen das Smartphone den Server erreichen kann (bevorzugte zuerst). */
@@ -68,6 +68,12 @@ function setupAddressChoice(addresses, pairing) {
   show(select.value);
 }
 
+function showVersion(version) {
+  if (!version) return;
+  $("version").textContent = `qrclip ${version}`;
+  $("version").hidden = false;
+}
+
 function setupQrToggle(channel) {
   const box = $("pairing");
   const toggle = $("toggle-qr");
@@ -99,7 +105,9 @@ async function main() {
     location.reload();
   });
 
-  setupAddressChoice(candidateAddresses(await fetchServerInfo()), pairing);
+  const info = await fetchServerInfo();
+  setupAddressChoice(candidateAddresses(info), pairing);
+  showVersion(info.version);
   channel.connect();
 }
 

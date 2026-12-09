@@ -2,9 +2,11 @@ mod assets;
 mod config;
 mod desktop;
 mod info;
+mod instance;
 mod relay;
 mod ws;
 
+use std::io::ErrorKind;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -13,7 +15,8 @@ use axum::middleware;
 use axum::routing::get;
 
 use config::{Config, ConfigError};
-use info::InfoState;
+use info::{InfoState, VERSION};
+use instance::Occupant;
 use relay::Relay;
 
 #[tokio::main]
@@ -33,6 +36,11 @@ async fn main() -> ExitCode {
 
     match run(config).await {
         Ok(()) => ExitCode::SUCCESS,
+        Err(err) if err.kind() == ErrorKind::AddrInUse => {
+            eprintln!("{err}");
+            desktop::pause_before_exit();
+            ExitCode::FAILURE
+        }
         Err(err) => {
             eprintln!("Fehler: {err}");
             desktop::pause_before_exit();
@@ -42,7 +50,11 @@ async fn main() -> ExitCode {
 }
 
 async fn run(config: Config) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(config.listen).await?;
+    let listener = match tokio::net::TcpListener::bind(config.listen).await {
+        Ok(listener) => listener,
+        Err(err) if err.kind() == ErrorKind::AddrInUse => return port_in_use(&config, err).await,
+        Err(err) => return Err(err),
+    };
     let port = listener.local_addr()?.port();
     print_start_banner(&config, port);
     if config.open_browser {
@@ -67,6 +79,38 @@ async fn run(config: Config) -> std::io::Result<()> {
         .await
 }
 
+/// Laeuft auf dem Port schon dieselbe Version, wird nur deren Seite geoeffnet:
+/// so bedeutet ein Doppelklick immer "qrclip oeffnen". Eine andere Version oder
+/// ein fremdes Programm ist dagegen ein Fehler, den man sehen muss.
+async fn port_in_use(config: &Config, err: std::io::Error) -> std::io::Result<()> {
+    let port = config.listen.port();
+    let message = match instance::probe(config.listen).await {
+        Occupant::Qrclip(Some(version)) if version == VERSION => {
+            let url = browser_url(config, port);
+            println!("qrclip {VERSION} laeuft bereits: {url}");
+            if config.open_browser {
+                desktop::open_browser(&url);
+            }
+            return Ok(());
+        }
+        Occupant::Qrclip(version) => {
+            let running = version.map_or_else(
+                || "eine aeltere Version".to_owned(),
+                |v| format!("Version {v}"),
+            );
+            format!(
+                "Auf Port {port} laeuft noch qrclip ({running}), diese Datei ist Version {VERSION}.\n\
+                 Bitte zuerst die alte Instanz beenden (ihr Fenster schliessen)."
+            )
+        }
+        Occupant::Unknown => format!(
+            "Port {port} ist schon von einem anderen Programm belegt ({err}).\n\
+             Anderen Port waehlen, z. B.: qrclip --listen 0.0.0.0:8081"
+        ),
+    };
+    Err(std::io::Error::new(ErrorKind::AddrInUse, message))
+}
+
 /// Lauscht der Server auf allen Adressen oder nur lokal, ist localhost der
 /// sicherste Weg; die Seite bietet dann selbst die LAN-Adressen fuer den QR-Code an.
 fn browser_url(config: &Config, port: u16) -> String {
@@ -82,7 +126,7 @@ fn browser_url(config: &Config, port: u16) -> String {
 }
 
 fn print_start_banner(config: &Config, port: u16) {
-    println!("qrclip laeuft auf {}", config.listen);
+    println!("qrclip {VERSION} laeuft auf {}", config.listen);
     match &config.public_url {
         Some(url) => println!("  Oeffentliche Adresse: {url}"),
         None => {
@@ -93,7 +137,7 @@ fn print_start_banner(config: &Config, port: u16) {
             }
         }
     }
-    println!("Beenden mit Strg+C");
+    println!("Zum Beenden dieses Fenster schliessen oder Strg+C druecken");
 }
 
 async fn shutdown_signal() {

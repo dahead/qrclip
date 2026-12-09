@@ -9,12 +9,16 @@ use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 
+/// Steht auf der PC-Seite und hilft einem zweiten Start, eine alte Instanz zu erkennen.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Serialize)]
 pub struct ServerInfo {
     /// Fest konfigurierte Adresse (z. B. hinter Reverse-Proxy); hat Vorrang.
     pub public_url: Option<String>,
     /// Moegliche Adressen im lokalen Netz, wahrscheinlichste zuerst.
     pub lan: Vec<LanEntry>,
+    pub version: &'static str,
 }
 
 #[derive(Serialize)]
@@ -49,6 +53,7 @@ pub async fn handler(State(state): State<Arc<InfoState>>) -> Json<ServerInfo> {
     Json(ServerInfo {
         public_url: state.public_url.clone(),
         lan,
+        version: VERSION,
     })
 }
 

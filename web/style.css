@@ -212,3 +212,6 @@ button.secondary:hover, a.button.secondary:hover { opacity: 1; color: var(--text
 body.dragging main { outline: 2px dashed var(--muted); outline-offset: -.5rem; border-radius: var(--radius); }
 
 .offscreen { position: fixed; top: -1000px; left: -1000px; opacity: 0; }
+
+/* Klein und unauffaellig, aber auffindbar: verraet, welche Version gerade laeuft. */
+.version { color: var(--faint); font-size: .75rem; text-align: center; }
