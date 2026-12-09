@@ -88,8 +88,8 @@ fn print_start_banner(config: &Config, port: u16) {
         None => {
             println!("  Am PC im Browser oeffnen:");
             println!("    http://localhost:{port}");
-            for ip in info::lan_ipv4_addresses() {
-                println!("    http://{ip}:{port}");
+            for addr in info::lan_addresses() {
+                println!("    http://{}:{port}  ({})", addr.ip, addr.interface);
             }
         }
     }

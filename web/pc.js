@@ -9,6 +9,9 @@ import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, att
 // damit auf geteilten PCs kein Schluessel liegen bleibt.
 const STORAGE_KEY = "qrclip.pairing";
 const DEVICE_KEY = "qrclip.device";
+// localStorage: die Netzwerkwahl ist kein Geheimnis und soll den Tab ueberdauern,
+// damit man sie auf einem PC mit VPN nur einmal korrigieren muss.
+const ADDRESS_KEY = "qrclip.address";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const $ = (id) => document.getElementById(id);
@@ -28,14 +31,16 @@ async function fetchServerInfo() {
   } catch {
     // Ohne Info wird die aktuelle Adresse verwendet.
   }
-  return { public_url: null, lan_urls: [] };
+  return { public_url: null, lan: [] };
 }
 
 /** Adressen, unter denen das Smartphone den Server erreichen kann (bevorzugte zuerst). */
-function candidateBaseUrls(info) {
-  if (info.public_url) return [info.public_url];
-  if (!LOOPBACK_HOSTS.has(location.hostname)) return [location.origin];
-  return info.lan_urls.length > 0 ? info.lan_urls : [location.origin];
+function candidateAddresses(info) {
+  const only = (url) => [{ url, label: url }];
+  if (info.public_url) return only(info.public_url);
+  if (!LOOPBACK_HOSTS.has(location.hostname)) return only(location.origin);
+  if (info.lan.length === 0) return only(location.origin);
+  return info.lan.map(({ url, interface: name }) => ({ url, label: name ? `${name} – ${url}` : url }));
 }
 
 function renderQr(url) {
@@ -47,14 +52,20 @@ function renderQr(url) {
   $("pair-link").textContent = url;
 }
 
-function setupAddressChoice(baseUrls, pairing) {
+function setupAddressChoice(addresses, pairing) {
   const select = $("address");
   const show = (base) => renderQr(`${base}/s#${formatPairing(pairing)}`);
-  select.replaceChildren(...baseUrls.map((url) => new Option(url, url)));
-  select.hidden = baseUrls.length < 2;
-  $("address-hint").hidden = baseUrls.length < 2;
-  select.addEventListener("change", () => show(select.value));
-  show(baseUrls[0]);
+  select.replaceChildren(...addresses.map(({ url, label }) => new Option(label, url)));
+  select.hidden = addresses.length < 2;
+  $("address-hint").hidden = addresses.length < 2;
+
+  const remembered = localStorage.getItem(ADDRESS_KEY);
+  if (addresses.some(({ url }) => url === remembered)) select.value = remembered;
+  select.addEventListener("change", () => {
+    localStorage.setItem(ADDRESS_KEY, select.value);
+    show(select.value);
+  });
+  show(select.value);
 }
 
 function setupQrToggle(channel) {
@@ -88,7 +99,7 @@ async function main() {
     location.reload();
   });
 
-  setupAddressChoice(candidateBaseUrls(await fetchServerInfo()), pairing);
+  setupAddressChoice(candidateAddresses(await fetchServerInfo()), pairing);
   channel.connect();
 }
 

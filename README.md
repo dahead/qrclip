@@ -56,7 +56,8 @@ qrclip [--listen ADDR:PORT] [--public-url URL] [--browser | --no-browser]
 | `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page in the browser at startup |
 
 If the page is opened via `localhost` on the server itself, it lets you pick
-one of the server's LAN addresses for the QR code.
+one of the server's LAN addresses for the QR code. The likeliest one comes
+first (VPN and virtual adapters last), and the page remembers your choice.
 
 **Linux (systemd):**
 
