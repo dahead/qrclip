@@ -51,6 +51,8 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 - `ui.js` holds the shared pieces used by both pages: the conversation (composer, delivery status per group, deleting entries and "Clear history"), the attachment tray (picked, dropped or pasted files wait in the composer and go out only with Send; drag & drop and Ctrl+V are PC only), the status line, clipboard handling, and the `.when-paired` / `.when-unpaired` visibility toggling driven by the peer count.
 - `pc.js` and `phone.js` are the page entry points. The PC page lists its phones (connected or away) with a Remove button. The PC stores the pairing in `sessionStorage` (gone when the tab closes); the phone stores it in `localStorage` and strips the fragment from the URL after reading it.
 
+**Windows icon (`windows/`, `build.rs`):** `web/favicon.svg` is the square symbol of the logo and also the browser tab icon; `windows/qrclip.ico` is generated from it (16 to 64 px as bitmaps, 256 px as PNG, to keep the binary small) and committed. The build script compiles `windows/qrclip.rc` with `windres` (the mingw-w64 cross tool, or `WINDRES`) and links it into the executable for Windows targets only. Without a resource compiler the build still succeeds, with a warning and without the icon.
+
 ## Constraints that are easy to break
 
 - **No WebCrypto.** `crypto.subtle` is missing on plain `http://` LAN origins, and the server must work over HTTP in the LAN. That is why tweetnacl is used; `crypto.getRandomValues` does work without HTTPS. Similarly, `navigator.clipboard` exists only in secure contexts, so `copyText` falls back to `execCommand('copy')`.
