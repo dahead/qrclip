@@ -13,21 +13,27 @@ const MAX_INCOMPLETE = 4;
 const SEEN_LIMIT = 200;
 
 /**
- * Haelt eigene Nachrichten, bis der Empfaenger sie vollstaendig gemeldet hat
- * ("done"). Bestaetigte Teile ("ack") steuern nur das Sendefenster: Laedt der
- * Empfaenger zwischendurch neu, fehlen ihm bestaetigte Teile, und ohne "done"
- * wird die ganze Nachricht erneut gesendet. Nachrichten gehen so nicht
- * verloren, solange die Seite des Senders offen bleibt.
+ * Haelt eigene Nachrichten, bis jedes Zielgeraet sie vollstaendig gemeldet hat
+ * ("done"). Bestaetigte Teile ("ack") steuern nur das Sendefenster, das je
+ * Geraet gilt (der Server puffert je Geraet): Laedt ein Empfaenger
+ * zwischendurch neu, fehlen ihm bestaetigte Teile, und ohne "done" bekommt er
+ * die ganze Nachricht erneut. Ziel sind alle Geraete, die in dieser Sitzung
+ * schon da waren: ein Smartphone, dessen Bildschirm gerade gesperrt ist, bekommt
+ * die Nachricht, sobald es mit derselben Geraete-ID zurueck ist, solange die
+ * Seite des Senders offen bleibt.
  */
 export class Outbox {
   #queue = [];
+  #devices = [];
+  #members = new Set();
   #send;
   #busy;
   #timer = null;
 
   /**
-   * send(header, body) verschickt einen Teil und liefert false, wenn gerade
-   * niemand erreichbar ist; busy() meldet, ob noch Daten im Socket-Puffer liegen.
+   * send(device, header, body) verschickt einen Teil an ein Geraet und liefert
+   * false, wenn gerade keine Verbindung besteht; busy() meldet, ob noch Daten
+   * im Socket-Puffer liegen.
    */
   constructor(send, busy) {
     this.#send = send;
@@ -36,54 +42,85 @@ export class Outbox {
 
   /** file = { name, type } bei Dateien, sonst null; reist im Kopf des ersten Teils mit. */
   add(id, z, parts, file = null) {
-    this.#queue.push({ id, z, parts, file, sent: new Set(), acked: new Set() });
+    const msg = { id, z, parts, file, targets: null };
+    this.#assignTargets(msg);
+    this.#queue.push(msg);
+    this.pump();
+  }
+
+  /**
+   * Erreichbare Geraete haben sich geaendert. Unbestaetigtes an sie geht erneut
+   * raus, denn ein zurueckgekehrtes Geraet kann Teile verloren haben.
+   */
+  setDevices(devices) {
+    this.#devices = devices;
+    for (const device of devices) this.#members.add(device);
+    for (const msg of this.#queue) {
+      this.#assignTargets(msg);
+      for (const device of devices) msg.targets?.get(device)?.sent.clear();
+    }
     this.pump();
   }
 
   /** Verbucht die Bestaetigung eines Teils; liefert den Fortschritt oder null. */
-  ack(id, i) {
+  ack(id, i, from) {
     const msg = this.#find(id);
-    if (!msg || !Number.isInteger(i) || i < 0 || i >= msg.parts.length) return null;
-    msg.acked.add(i);
+    const target = msg?.targets?.get(from);
+    if (!target || !Number.isInteger(i) || i < 0 || i >= msg.parts.length) return null;
+    target.acked.add(i);
     this.pump();
-    return { id, acked: msg.acked.size, total: msg.parts.length };
+    let acked = 0;
+    for (const t of msg.targets.values()) acked += t.done ? msg.parts.length : t.acked.size;
+    return { id, acked, total: msg.parts.length * msg.targets.size };
   }
 
-  /** Empfaenger hat die Nachricht vollstaendig; liefert true, wenn sie noch offen war. */
-  done(id) {
+  /**
+   * Ein Geraet hat die Nachricht vollstaendig. Liefert { id, delivered, total }
+   * oder null, wenn das schon bekannt war; delivered === total heisst: fertig.
+   */
+  done(id, from) {
     const msg = this.#find(id);
-    if (!msg) return false;
-    this.#queue.splice(this.#queue.indexOf(msg), 1);
+    const target = msg?.targets?.get(from);
+    if (!target || target.done) return null;
+    target.done = true;
+    const total = msg.targets.size;
+    const delivered = [...msg.targets.values()].filter((t) => t.done).length;
+    if (delivered === total) this.#queue.splice(this.#queue.indexOf(msg), 1);
     this.pump();
-    return true;
+    return { id, delivered, total };
   }
 
-  /** Alles Unbestaetigte erneut senden, z. B. weil die Gegenstelle neu verbunden ist. */
-  resend() {
-    for (const msg of this.#queue) msg.sent.clear();
-    this.pump();
-  }
-
-  /** Verschickt Teile der Reihe nach, solange das Fenster es erlaubt. */
+  /** Verschickt Teile der Reihe nach, solange das Fenster des jeweiligen Geraets es erlaubt. */
   pump() {
-    let inFlight = 0;
-    for (const msg of this.#queue) {
-      for (const i of msg.sent) if (!msg.acked.has(i)) inFlight++;
-    }
-    for (const msg of this.#queue) {
-      for (let i = 0; i < msg.parts.length && inFlight < WINDOW; i++) {
-        if (msg.sent.has(i) || msg.acked.has(i)) continue;
-        const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
-        if (i === 0 && msg.file) header.f = msg.file;
-        if (!this.#send(header, msg.parts[i])) {
-          this.#arm(false);
-          return;
+    for (const device of this.#devices) {
+      const open = this.#queue
+        .map((msg) => ({ msg, target: msg.targets?.get(device) }))
+        .filter(({ target }) => target && !target.done);
+      let inFlight = 0;
+      for (const { target } of open) {
+        for (const i of target.sent) if (!target.acked.has(i)) inFlight++;
+      }
+      for (const { msg, target } of open) {
+        for (let i = 0; i < msg.parts.length && inFlight < WINDOW; i++) {
+          if (target.sent.has(i) || target.acked.has(i)) continue;
+          const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
+          if (i === 0 && msg.file) header.f = msg.file;
+          if (!this.#send(device, header, msg.parts[i])) {
+            this.#arm(false);
+            return;
+          }
+          target.sent.add(i);
+          inFlight++;
         }
-        msg.sent.add(i);
-        inFlight++;
       }
     }
     this.#arm(this.#queue.length > 0);
+  }
+
+  /** Ziele stehen fest, sobald es Teilnehmer gibt; vorher wartet die Nachricht. */
+  #assignTargets(msg) {
+    if (msg.targets || this.#members.size === 0) return;
+    msg.targets = new Map([...this.#members].map((d) => [d, { sent: new Set(), acked: new Set(), done: false }]));
   }
 
   #find(id) {
@@ -103,9 +140,12 @@ export class Outbox {
       return;
     }
     for (const msg of this.#queue) {
-      // Alles bestaetigt, aber nie vollstaendig gemeldet: Empfaenger hat Teile verloren.
-      if (msg.acked.size === msg.parts.length) msg.acked.clear();
-      msg.sent.clear();
+      for (const target of msg.targets?.values() ?? []) {
+        if (target.done) continue;
+        // Alles bestaetigt, aber nie vollstaendig gemeldet: Empfaenger hat Teile verloren.
+        if (target.acked.size === msg.parts.length) target.acked.clear();
+        target.sent.clear();
+      }
     }
     this.pump();
   }

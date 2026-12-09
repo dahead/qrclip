@@ -111,19 +111,34 @@ function createFileEntry({ name, type, blob }, direction) {
  * Verbindet Eingabefeld, Senden-Button, Dateiauswahl und Verlauf mit einem Kanal.
  * autoCopy: empfangenen Text sofort in die Zwischenablage legen (nur PC sinnvoll).
  * peerName: Bezeichnung der Gegenstelle fuer Wartehinweise.
+ * senderName(deviceId): Name des Absenders fuer den Verlauf oder null, wenn
+ * es nur eine Gegenstelle gibt.
  */
-export function attachConversation(channel, { input, sendButton, fileButton, fileInput, history, error }, { autoCopy, peerName }) {
-  // Noch nicht vollstaendig angekommene eigene Texte: id -> { info, percent }.
+export function attachConversation(
+  channel,
+  { input, sendButton, fileButton, fileInput, history, error },
+  { autoCopy, peerName, senderName = () => null },
+) {
+  // Noch nicht vollstaendig angekommene eigene Texte: id -> { info, percent, delivery }.
   const pending = new Map();
   let peers = 0;
 
   const describe = (entry) => {
+    if (entry.delivery) return t("entryDeliveredPartial", entry.delivery);
     if (peers === 0) return t("entryWaiting", { peer: peerName });
     return entry.percent > 0 ? t("entrySendingPercent", { percent: entry.percent }) : t("entrySending");
   };
 
+  /** "empfangen" bzw. "von Smartphone 2", falls es mehrere Absender gibt. */
+  const receivedLabel = (from, copied) => {
+    const name = senderName(from);
+    if (name) return t(copied ? "entryReceivedFromCopied" : "entryReceivedFrom", { name });
+    return t(copied ? "entryReceivedCopied" : "entryReceived");
+  };
+
   const track = (id, entry) => {
     entry.percent = 0;
+    entry.delivery = null;
     entry.info.textContent = describe(entry);
     pending.set(id, entry);
     history.prepend(entry.item);
@@ -208,6 +223,14 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
     error.textContent = t(detail.file ? "unreadableFile" : "unreadableText");
   });
 
+  // Bei mehreren Zielgeraeten: anzeigen, wie viele den Text schon haben.
+  channel.addEventListener("delivery", ({ detail }) => {
+    const entry = pending.get(detail.id);
+    if (!entry || detail.total < 2 || detail.delivered === detail.total) return;
+    entry.delivery = { delivered: detail.delivered, total: detail.total };
+    entry.info.textContent = describe(entry);
+  });
+
   channel.addEventListener("ack", ({ detail }) => {
     const entry = pending.get(detail.id);
     if (!entry) return;
@@ -218,14 +241,17 @@ export function attachConversation(channel, { input, sendButton, fileButton, fil
 
   channel.addEventListener("text", async ({ detail }) => {
     const entry = createEntry(detail.text, "in");
+    entry.info.textContent = receivedLabel(detail.from, false);
     history.prepend(entry.item);
     if (autoCopy && document.hasFocus() && (await copyText(detail.text))) {
-      entry.info.textContent = t("entryReceivedCopied");
+      entry.info.textContent = receivedLabel(detail.from, true);
     }
   });
 
   channel.addEventListener("file", ({ detail }) => {
-    history.prepend(createFileEntry(detail, "in").item);
+    const entry = createFileEntry(detail, "in");
+    entry.info.textContent = receivedLabel(detail.from, false);
+    history.prepend(entry.item);
   });
 
   return { sendFiles };
@@ -293,6 +319,7 @@ export function attachStatus(channel, statusEl, peerName) {
     if (blocked === "full") setStatus(statusEl, t("statusFull"), "error");
     else if (blocked === "replaced") setStatus(statusEl, t("statusReplaced"), "error");
     else if (!online) setStatus(statusEl, t("statusOffline"), "error");
+    else if (peers > 1) setStatus(statusEl, t("statusConnectedCount", { count: peers }), "ok");
     else if (peers > 0) setStatus(statusEl, t("statusConnected", { peer: peerName }), "ok");
     else setStatus(statusEl, t("statusWaiting", { peer: peerName }), "wait");
   };

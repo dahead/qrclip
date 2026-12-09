@@ -2,14 +2,11 @@
 
 Ideen für spätere Erweiterungen, grob nach Nutzen sortiert.
 
-- [ ] **Erweiterter Modus (Gruppe):** Standard bleibt die 1:1-Kopplung. Am PC
-      vor dem Anzeigen des QR-Codes wählbar: Teilnehmerzahl 2–8 (steckt in der
-      Verbindungsadresse, damit der Server sie durchsetzt; der Schlüssel bleibt
-      im Fragment). Anzeige „3 Geräte verbunden“ statt nur „verbunden“.
-      Zustellung pro Gerät verfolgen („zugestellt an 2 von 3“): der Server
-      meldet Geräte statt nur einer Anzahl, Bestätigungen tragen die
-      Geräte-ID, und Geräte, die gerade offline sind, bekommen Nachrichten
-      nachgereicht.
+- [ ] **Anklopfen:** Scannt ein Smartphone eine volle Kopplung, zeigt es
+      „Warte auf Freigabe am PC …“, und am PC erscheint „Weiteres Gerät möchte
+      beitreten · Zulassen“. Ein Klick erhöht die Gruppe und lässt es herein,
+      ohne dass vorher jemand „+ Gerät hinzufügen“ wählen muss. Bewusst ohne
+      Offline-Zustellung: Nachrichten gehen nur an Geräte der laufenden Sitzung.
 
 - [ ] **Auto-Kopieren nachholen:** Kommt ein Text an, während der PC-Tab im
       Hintergrund ist, beim nächsten Fokus in die Zwischenablage legen. Dazu ein

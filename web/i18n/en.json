@@ -28,7 +28,7 @@
   "statusConnected": "Connected to {peer}",
   "statusWaiting": "Waiting for {peer} …",
   "statusOffline": "No connection to the server – reconnecting …",
-  "statusFull": "This pairing is already used by another device. Choose “New pairing” on the PC and scan again.",
+  "statusFull": "This pairing is full. To add this phone, choose “+ Add device” on the PC – this page then connects by itself. Otherwise choose “New pairing” on the PC and scan again.",
   "statusReplaced": "This pairing is open in another window. Reload to continue.",
   "entryWaiting": "waiting for {peer} …",
   "entrySending": "sending …",
@@ -46,5 +46,11 @@
   "filesTooLarge": "Too large (at most {mb} MB): {files}",
   "unreadableText": "A received text could not be read.",
   "unreadableFile": "A received file could not be read.",
-  "screenshotName": "Screenshot {stamp}"
+  "screenshotName": "Screenshot {stamp}",
+  "addDevice": "+ Add device",
+  "statusConnectedCount": "Connected to {count} phones",
+  "entryDeliveredPartial": "delivered to {delivered} of {total} …",
+  "entryReceivedFrom": "from {name}",
+  "entryReceivedFromCopied": "from {name} – copied to clipboard ✓",
+  "phoneN": "phone {n}"
 }

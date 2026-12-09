@@ -29,7 +29,9 @@ The page is in English, or in German if that is the browser's language.
 - End-to-end encrypted in the browser (NaCl secretbox). The key is only in
   the QR code and never reaches the server; the server relays ciphertext,
   stores nothing and logs no content.
-- Each pairing connects exactly one PC with one phone.
+- Each pairing connects one PC with one phone. To let colleagues share too,
+  choose “+ Add device” on the PC (up to 7 phones); phones only talk to the PC,
+  never to each other.
 - On plain `http://`, someone on the same network could tamper with the page
   itself. Outside a trusted network, put qrclip behind HTTPS (see below).
 

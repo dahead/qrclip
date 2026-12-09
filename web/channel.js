@@ -18,38 +18,46 @@ const CLOSE_REPLACED = 4001;
 const CLOSE_ROOM_FULL = 4002;
 
 /**
+ * Der PC, der den QR-Code zeigt, verbindet sich als Gastgeber (host) und legt
+ * die Gruppengroesse fest (capacity, einschliesslich ihm selbst). Der Server
+ * leitet sternfoermig weiter: Smartphones erreichen nur den Gastgeber.
+ *
  * Ereignisse:
  *  - "state" { online, blocked } Verbindung zum Server; blocked ist null,
- *                               "full" (Kopplung hat schon zwei Geraete) oder
+ *                               "full" (Kopplung ist voll) oder
  *                               "replaced" (in einem anderen Tab geoeffnet)
- *  - "peers" { count: number }  Gegenstelle verbunden (1) oder nicht (0)
- *  - "text"  { id, text }       empfangener Text (bereits bestaetigt)
- *  - "file"  { id, name, type, blob }  empfangene Datei (bereits bestaetigt)
+ *  - "peers" { count, devices } erreichbare Geraete (Geraete-IDs)
+ *  - "text"  { id, from, text }  empfangener Text (bereits bestaetigt)
+ *  - "file"  { id, from, name, type, blob }  empfangene Datei (bereits bestaetigt)
  *  - "progress" { id, acked, total }  Teile eines eigenen Textes angekommen
- *  - "ack"   { id }             eigener Text ist vollstaendig angekommen
+ *  - "delivery" { id, delivered, total }  so viele Zielgeraete haben ihn vollstaendig
+ *  - "ack"   { id }             eigener Text ist bei allen Zielgeraeten angekommen
  *  - "error" { file }           Empfangenes war nicht lesbar (file: war eine Datei)
  */
 export class Channel extends EventTarget {
   #pairing;
   #deviceId;
+  #host;
+  #capacity;
   #key;
   #ws = null;
   #retryMs = RETRY_MIN_MS;
   #retryTimer = null;
   #closed = false;
   #blocked = null;
-  #peers = 0;
   #hiddenAt = 0;
   #inbox = new Inbox();
   #outbox = new Outbox(
-    (header, body) => this.#peers > 0 && this.#send(header, body),
+    (device, header, body) => this.#send(header, body, device),
     () => (this.#ws?.bufferedAmount ?? 0) > 0,
   );
 
-  constructor(pairing, deviceId) {
+  constructor(pairing, deviceId, { host = false, capacity = 2 } = {}) {
     super();
     this.#pairing = pairing;
     this.#deviceId = deviceId;
+    this.#host = host;
+    this.#capacity = capacity;
     this.#key = keyBytesOf(pairing);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
@@ -64,7 +72,8 @@ export class Channel extends EventTarget {
   connect() {
     this.#closed = false;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}`);
+    const role = this.#host ? `&h=1&c=${this.#capacity}` : "";
+    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}${role}`);
     this.#ws = ws;
     ws.onopen = () => {
       this.#retryMs = RETRY_MIN_MS;
@@ -90,6 +99,15 @@ export class Channel extends EventTarget {
     this.#ws = null;
   }
 
+  /** Nur fuer den Gastgeber: so viele Geraete (mit ihm selbst) duerfen in die Kopplung. */
+  setCapacity(capacity) {
+    this.#capacity = capacity;
+    // Ohne Verbindung genuegt der Wert in der Adresse des naechsten Verbindungsaufbaus.
+    if (this.#ws?.readyState === WebSocket.OPEN) {
+      this.#ws.send(JSON.stringify({ type: "capacity", n: capacity }));
+    }
+  }
+
   /**
    * Sendet Text verschluesselt (bei Bedarf komprimiert und in Teilen) und
    * liefert die Nachrichten-ID. Ohne Gegenstelle wird er zurueckgehalten und
@@ -110,12 +128,13 @@ export class Channel extends EventTarget {
     return id;
   }
 
-  #send(header, body) {
+  /** Verschickt verschluesselt an ein Geraet (Geraete-ID). */
+  #send(header, body, to) {
     if (this.#ws?.readyState !== WebSocket.OPEN) return false;
     const frame = seal(this.#key, header, body);
     // Teile sind so bemessen, dass das nie passiert; Schutz gegen stilles Verwerfen.
     if (frame.length > MAX_FRAME_CHARS) throw new RangeError("Frame zu gross");
-    this.#ws.send(frame);
+    this.#ws.send(`${to}:${frame}`);
     return true;
   }
 
@@ -126,50 +145,53 @@ export class Channel extends EventTarget {
     } catch {
       return;
     }
-    if (event.type === "peers") this.#setPeers(event.count);
-    if (event.type === "msg") this.#handlePayload(open(this.#key, event.data));
+    if (event.type === "peers") this.#setPeers(Array.isArray(event.devices) ? event.devices : []);
+    if (event.type === "msg" && typeof event.from === "string") {
+      this.#handlePayload(event.from, open(this.#key, event.data));
+    }
   }
 
-  async #handlePayload(opened) {
+  async #handlePayload(from, opened) {
     // Nicht entschluesselbar = fremder oder manipulierter Inhalt: ignorieren.
     const header = opened?.header;
     if (!header || typeof header.id !== "string") return;
     if (header.t === "ack") {
-      const progress = this.#outbox.ack(header.id, header.i);
+      const progress = this.#outbox.ack(header.id, header.i, from);
       if (progress) this.#emit("progress", progress);
       return;
     }
     if (header.t === "done") {
-      if (this.#outbox.done(header.id)) this.#emit("ack", { id: header.id });
+      const delivery = this.#outbox.done(header.id, from);
+      if (!delivery) return;
+      this.#emit("delivery", delivery);
+      if (delivery.delivered === delivery.total) this.#emit("ack", { id: header.id });
       return;
     }
     if (header.t !== "part" || !Number.isInteger(header.i)) return;
     // Immer bestaetigen, auch Duplikate: die erste Bestaetigung kann verloren sein.
-    this.#send({ t: "ack", id: header.id, i: header.i });
+    this.#send({ t: "ack", id: header.id, i: header.i }, undefined, from);
     const { done, message } = this.#inbox.accept(header, opened.body);
-    if (done) this.#send({ t: "done", id: header.id });
+    if (done) this.#send({ t: "done", id: header.id }, undefined, from);
     if (!message) return;
     const raw = await decodeBytes(message.bytes, message.z);
     if (raw === null) this.#emit("error", { file: Boolean(message.file) });
-    else if (message.file) this.#emit("file", { id: message.id, ...message.file, blob: fileBlob(raw, message.file) });
-    else this.#emit("text", { id: message.id, text: new TextDecoder().decode(raw) });
+    else if (message.file) this.#emit("file", { id: message.id, from, ...message.file, blob: fileBlob(raw, message.file) });
+    else this.#emit("text", { id: message.id, from, text: new TextDecoder().decode(raw) });
   }
 
-  #setPeers(count) {
-    // Eine Teilnehmerzahl schickt der Server nur, wenn er uns aufgenommen hat.
+  #setPeers(devices) {
+    // Eine Geraeteliste schickt der Server nur, wenn er uns aufgenommen hat.
     if (this.#blocked && this.#ws) {
       this.#blocked = null;
       this.#emitState(true);
     }
-    this.#peers = count;
-    this.#emit("peers", { count });
-    // Neue oder zurueckgekehrte Gegenstelle: Unbestaetigtes kann verloren sein.
-    if (count > 0) this.#outbox.resend();
+    this.#emit("peers", { count: devices.length, devices });
+    this.#outbox.setDevices(devices);
   }
 
   #lost() {
     this.#emitState(false);
-    this.#setPeers(0);
+    this.#setPeers([]);
   }
 
   #scheduleReconnect() {

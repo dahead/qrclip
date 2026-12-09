@@ -28,7 +28,7 @@
   "statusConnected": "{peer} verbunden",
   "statusWaiting": "Warte auf {peer} …",
   "statusOffline": "Keine Verbindung zum Server – verbinde neu …",
-  "statusFull": "Diese Kopplung ist schon mit einem anderen Gerät belegt. Am PC „Neue Kopplung“ wählen und neu scannen.",
+  "statusFull": "Diese Kopplung ist voll. Um dieses Smartphone hinzuzufügen, am PC „+ Gerät hinzufügen“ wählen – die Seite verbindet sich dann von selbst. Sonst am PC „Neue Kopplung“ wählen und neu scannen.",
   "statusReplaced": "Diese Kopplung ist in einem anderen Fenster geöffnet. Zum Fortsetzen neu laden.",
   "entryWaiting": "wartet auf {peer} …",
   "entrySending": "wird gesendet …",
@@ -46,5 +46,11 @@
   "filesTooLarge": "Zu groß (höchstens {mb} MB): {files}",
   "unreadableText": "Ein empfangener Text konnte nicht gelesen werden.",
   "unreadableFile": "Eine empfangene Datei konnte nicht gelesen werden.",
-  "screenshotName": "Bildschirmfoto {stamp}"
+  "screenshotName": "Bildschirmfoto {stamp}",
+  "addDevice": "+ Gerät hinzufügen",
+  "statusConnectedCount": "{count} Smartphones verbunden",
+  "entryDeliveredPartial": "angekommen bei {delivered} von {total} …",
+  "entryReceivedFrom": "von {name}",
+  "entryReceivedFromCopied": "von {name} – in Zwischenablage kopiert ✓",
+  "phoneN": "Smartphone {n}"
 }
