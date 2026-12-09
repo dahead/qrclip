@@ -1,6 +1,6 @@
 [package]
 name = "qrclip"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Send text and files end-to-end encrypted from a smartphone to a PC via QR code pairing"
 license = "MIT"
