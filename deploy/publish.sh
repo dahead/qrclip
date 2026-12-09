@@ -7,7 +7,7 @@ set -euo pipefail
 TAG=${1:?tag missing}
 DIST=${2:?dist directory missing}
 API=${CODEBERG_API:-https://codeberg.org/api/v1}
-REPO=${CODEBERG_REPO:-dahead/QR-Clip}
+REPO=${CODEBERG_REPO:-dahead/qrclip}
 
 if [[ -z ${CODEBERG_TOKEN:-} ]]; then
     echo "CODEBERG_TOKEN is not set (Codeberg: Settings -> Applications)." >&2

@@ -67,4 +67,4 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 - **Rust:** no `unsafe`, no `unwrap()`/`expect()` outside tests; clippy and fmt must be clean.
 - **File size:** at most 600 lines per file.
 - **Comments:** only what the code cannot say itself (the *why*, constraints, non-obvious consequences); never restate the code, never reference other files by name.
-- **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The remote is `codeberg.org/dahead/QR-Clip` (private).
+- **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The remote is `codeberg.org/dahead/qrclip` (private).

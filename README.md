@@ -13,7 +13,7 @@ on the PC, the phone just uses its browser.
 ## Get it
 
 1. Download the archive for Windows or Linux from the
-   [releases page](https://codeberg.org/dahead/QR-Clip/releases) and unpack it.
+   [releases page](https://codeberg.org/dahead/qrclip/releases) and unpack it.
 2. Start `qrclip.exe` (Windows) or `./qrclip` (Linux).
 3. Open `http://localhost:8080`. On Windows this happens by itself.
 
