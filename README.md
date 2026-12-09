@@ -6,7 +6,9 @@ Move text and files between your phone and your PC without retyping, in
 both directions. Open the page on your PC, scan the QR code with your phone's
 camera, done. Nothing to install on either device: both just use the browser.
 
-![PC and phone, paired](docs/screenshot.png)
+![PC and phone, paired, dark color scheme](docs/screenshot.png)
+
+![PC and phone, paired, light color scheme](docs/screenshot-light.png)
 
 ## How to use
 
