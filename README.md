@@ -31,7 +31,11 @@ Details:
 - A message to a locked phone arrives once the phone is back.
 - The PC copies received text to the clipboard while its tab is in front.
 - **+ Add device** lets up to 7 phones join. Phones only talk to the PC.
+- **Join requests** (off by default): a phone that scans a full
+  pairing waits until you click **Allow** or **Deny** on the PC.
 - **Remove** and **New pairing** make phones forget the pairing.
+- **Renew key** replaces the key. Connected phones stay paired, the old QR
+  code stops working.
 - Phone page already open? **Take photo of code** pairs without the camera app.
 - The page is in English or German, depending on the browser.
 

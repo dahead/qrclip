@@ -3,23 +3,16 @@
 Ideas for later extensions, roughly sorted by benefit. The numbers are stable IDs:
 they are never reassigned, so gaps appear when items are done or dropped.
 
-- [ ] **1. Knock to join:** When a phone scans a full pairing, it shows
-      "Waiting for approval on the PC …", and the PC shows "Another device wants
-      to join · Allow". One click grows the group and lets it in, without anyone
-      having to pick "+ Add device" first. Deliberately without offline
-      delivery: messages only go to devices of the running session.
-      A switch on the PC page turns it on or off (remembered in `localStorage`,
-      off by default = a full pairing simply refuses further devices). Open
-      question: a stricter mode in which even the first phone has to be
-      approved, i.e. the room starts with room for the host only.
+- [ ] **1. Knock to join, stricter mode:** phones that scan a full pairing
+      can already ask to be let in (switch on the PC page). Open: a mode in
+      which even the first phone has to be approved, i.e. the room starts
+      with room for the host only.
 
 - [ ] **2. Catch up on auto-copy:** If a text arrives while the PC tab is in the
       background, put it on the clipboard at the next focus. Plus a counter in
       the tab title, e.g. "(1) qrclip".
 - [ ] **3. Ctrl+V on the PC sends directly**, without clicking into the input
       field first (can be turned off).
-- [ ] **4. Key rotation:** new pairing with a new key without the phone having to
-      scan again (hand the new key over the existing channel).
 - [ ] **5. HTTPS directly in the server** (rustls) or a guide for a reverse proxy.
       The goal is what browsers allow only on HTTPS pages:
       - live QR scanning on the phone page (`getUserMedia`): hold the camera at
@@ -54,10 +47,3 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
-- [ ] **20. Keep the Send button while the other side is away:** today the
-      whole composer disappears when no device is connected, although messages
-      can already wait in the queue. Keep it and let the button itself say
-      "Send once connected" in the waiting color.
-- [ ] **21. Copy button shows what is on the clipboard:** the card whose text
-      was copied last keeps showing "Copied ✓" instead of for 1.5 s only. Fits
-      together with catching up on auto-copy (item 2).

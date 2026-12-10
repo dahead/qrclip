@@ -33,14 +33,17 @@
     </section>
 
     <div class="toolbar when-paired" hidden>
-      <button id="toggle-qr" type="button" class="secondary" data-i18n="hideQr">Hide QR code</button>
-      <button id="add-device" type="button" class="secondary" data-i18n="addDevice">+ Add device</button>
-      <button id="new-pairing" type="button" class="secondary" data-i18n="newPairing">New pairing</button>
+      <label class="switch"><input id="knock" type="checkbox" role="switch"><span data-i18n="knockSwitch">Join requests</span></label>
+      <button id="toggle-qr" type="button" class="secondary with-icon icon-only"></button>
+      <button id="add-device" type="button" class="secondary with-icon icon-only"></button>
+      <button id="renew-key" type="button" class="secondary with-icon icon-only"></button>
+      <button id="new-pairing" type="button" class="secondary with-icon icon-only"></button>
     </div>
 
+    <ul id="knocks" class="devices" hidden></ul>
     <ul id="devices" class="devices" hidden></ul>
 
-    <section class="card when-paired" hidden>
+    <section id="composer" class="card" hidden>
       <label for="input" data-i18n="sendToPhone">Send to the phone</label>
       <textarea id="input" rows="3" placeholder="Type a text … (Ctrl+Enter sends)" data-i18n-placeholder="placeholderPc"></textarea>
       <ul id="attachments" class="attachments" hidden></ul>
@@ -48,7 +51,7 @@
       <div class="toolbar">
         <input id="file-input" type="file" multiple hidden>
         <span class="hint toolbar-hint" data-i18n="dropHint">Files also via drag &amp; drop or Ctrl+V</span>
-        <button id="file" type="button" class="secondary" data-i18n="file">File</button>
+        <button id="file" type="button" class="secondary with-icon icon-only"></button>
         <button id="send" type="button" data-i18n="send">Send</button>
       </div>
     </section>
@@ -56,7 +59,7 @@
     <ul id="history" class="history" aria-live="polite"></ul>
 
     <div class="toolbar">
-      <button id="clear-history" type="button" class="secondary" hidden data-i18n="clearHistory">Clear history</button>
+      <button id="clear-history" type="button" class="secondary with-icon icon-only" hidden></button>
     </div>
 
     <footer id="version" class="version" hidden></footer>

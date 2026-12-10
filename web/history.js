@@ -11,6 +11,8 @@ import { zipBlob } from "./zip.js";
 const PREVIEW_CHARS = 10000;
 /** Horizontal finger travel that counts as a swipe rather than a tap. */
 const SWIPE_PX = 50;
+/** A touchpad sends a stream of wheel events per gesture; one image per this many ms. */
+const WHEEL_STEP_MS = 250;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export function el(tag, className, text) {
@@ -46,7 +48,16 @@ export async function copyText(text) {
   return ok;
 }
 
+/** Three finder squares and a few dots: reads as a QR code at icon size. */
+export const QR_ICON_PATH = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h.01M19.5 15h.01M15 19.5h.01M19.5 19.5h.01";
+/** A chain link that came apart: ending a pairing, on either side. */
+export const UNLINK_PATH =
+  "M18.84 12.25l1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71M5.17 11.75l-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71M8 2v3M2 8h3M16 19v3M19 16h3";
+/** Two overlapping sheets. */
+const COPY_PATH = "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2";
 const DOWNLOAD_PATH = "M12 4v11m-4-4 4 4 4-4M5 20h14";
+/** The download arrow above two trays: several files at once. */
+const DOWNLOAD_ALL_PATH = "M12 3v10m-4-4 4 4 4-4M5 17h14M5 21h14";
 const CHECK_PATH = "M5 12.5l4.5 4.5L19 7";
 
 /** Built node by node: the CSP rules out inline styles, and the stroke should follow the text color. */
@@ -58,6 +69,23 @@ export function icon(pathData) {
   path.setAttribute("d", pathData);
   svg.append(path);
   return svg;
+}
+
+/**
+ * A button that shows icons instead of its name, to keep a row short. The
+ * name stays available as tooltip (or a longer hint) and for screen readers.
+ */
+export function showIcons(button, paths, name, hint = name) {
+  button.replaceChildren(...paths.map(icon));
+  button.title = hint;
+  button.setAttribute("aria-label", name);
+}
+
+/** A state that needs words replaces the icons for as long as it lasts. */
+export function showText(button, text, hint = "") {
+  button.textContent = text;
+  button.title = hint;
+  button.removeAttribute("aria-label");
 }
 
 /**
@@ -92,6 +120,67 @@ class SaveLink {
   }
 }
 
+/** How long a failed copy shows before the button returns to normal. */
+const COPY_FAILURE_MS = 1500;
+
+/**
+ * The Copy button of one text. Only the button whose text was copied last
+ * keeps its check mark, so the history shows which entry is on the clipboard.
+ * A copy made in another program goes unnoticed: without HTTPS the page
+ * cannot read the clipboard.
+ */
+class CopyButton {
+  static #holder = null;
+  element = el("button", "secondary with-icon");
+  #text;
+  #failureTimer = null;
+
+  constructor(text) {
+    this.#text = text;
+    this.element.type = "button";
+    this.#render();
+    this.element.addEventListener("click", async () => {
+      if (await copyText(this.#text)) this.markCopied();
+      else this.#showFailure();
+    });
+  }
+
+  /** The clipboard got other content from this page, so no button holds it. */
+  static release() {
+    const holder = CopyButton.#holder;
+    CopyButton.#holder = null;
+    holder?.#render();
+  }
+
+  /** Also for texts the page put on the clipboard without a click. */
+  markCopied() {
+    const previous = CopyButton.#holder;
+    CopyButton.#holder = this;
+    if (previous !== this) previous?.#render();
+    this.#render();
+  }
+
+  #showFailure() {
+    clearTimeout(this.#failureTimer);
+    this.element.classList.remove("copied");
+    showText(this.element, t("copyFailed"));
+    this.#failureTimer = setTimeout(() => this.#render(), COPY_FAILURE_MS);
+  }
+
+  #render() {
+    clearTimeout(this.#failureTimer);
+    const holds = CopyButton.#holder === this;
+    this.element.classList.toggle("copied", holds);
+    if (holds) showText(this.element, t("copied"));
+    else showIcons(this.element, [COPY_PATH], t("copy"));
+  }
+}
+
+// Selecting and copying or cutting something on the page replaces what a
+// button had put on the clipboard. The fallback copy route fires this event
+// too, right before its own button takes the mark.
+for (const type of ["copy", "cut"]) document.addEventListener(type, () => CopyButton.release());
+
 function archiveName(date) {
   const pad = (n) => String(n).padStart(2, "0");
   const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -110,11 +199,15 @@ class ImageViewer {
   #image = el("img", "viewer-image");
   #previous = this.#control("viewer-previous", "‹", "previous", () => this.#step(-1));
   #next = this.#control("viewer-next", "›", "next", () => this.#step(1));
+  #name = el("span", "viewer-name");
+  #position = el("span", "viewer-position");
   #shown = null;
 
   constructor() {
+    const caption = el("p", "viewer-caption");
+    caption.append(this.#name, this.#position);
     const close = this.#control("viewer-close", "×", "close", () => this.#dialog.close());
-    this.#dialog.append(this.#image, this.#previous, this.#next, close);
+    this.#dialog.append(this.#image, this.#previous, this.#next, close, caption);
     this.#dialog.addEventListener("click", () => this.#dialog.close());
     // On the document: hiding the focused arrow at either end moves the focus out of the dialog.
     document.addEventListener("keydown", (event) => {
@@ -133,6 +226,21 @@ class ImageViewer {
       startX = null;
       if (Math.abs(moved) >= SWIPE_PX) this.#step(moved < 0 ? 1 : -1);
     });
+    let wheelBlockedUntil = 0;
+    this.#dialog.addEventListener(
+      "wheel",
+      (event) => {
+        // Ctrl+wheel is the browser's zoom, also for a pinch on a touchpad.
+        if (event.ctrlKey) return;
+        // Otherwise the page behind the viewer scrolls.
+        event.preventDefault();
+        const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+        if (delta === 0 || event.timeStamp < wheelBlockedUntil) return;
+        wheelBlockedUntil = event.timeStamp + WHEEL_STEP_MS;
+        this.#step(delta > 0 ? 1 : -1);
+      },
+      { passive: false },
+    );
     document.body.append(this.#dialog);
   }
 
@@ -153,23 +261,31 @@ class ImageViewer {
     return button;
   }
 
-  /** Looked up on every use, because the history keeps growing. */
-  #images() {
-    return [...document.querySelectorAll("img.enlargeable")];
+  /**
+   * The images sent together with the given one: paging stays within one
+   * history entry, so the position tells something the user can see on the
+   * page. Looked up on every use, because an entry still grows while its
+   * files arrive.
+   */
+  #siblings(img) {
+    return [...(img.closest(".entry") ?? document).querySelectorAll("img.enlargeable")];
   }
 
   #show(img) {
-    const images = this.#images();
+    const images = this.#siblings(img);
     const at = images.indexOf(img);
     this.#shown = img;
     this.#image.src = img.src;
     this.#image.alt = img.alt;
+    this.#name.textContent = img.alt;
+    // A lone image has no place in a row worth telling.
+    this.#position.textContent = images.length > 1 && at >= 0 ? `${at + 1} / ${images.length}` : "";
     this.#previous.hidden = at <= 0;
     this.#next.hidden = at < 0 || at >= images.length - 1;
   }
 
   #step(by) {
-    const images = this.#images();
+    const images = this.#siblings(this.#shown);
     const target = images[images.indexOf(this.#shown) + by];
     if (target) this.#show(target);
   }
@@ -205,6 +321,7 @@ export class Card {
   #info = el("span", "entry-info");
   #delete = el("button", "secondary entry-delete", "×");
   #hasText = false;
+  #copyButton = null;
   #received = [];
   #saveLinks = [];
   #saveAll = null;
@@ -267,6 +384,11 @@ export class Card {
     this.item.classList.add("delivered");
   }
 
+  /** The entry's text was put on the clipboard without its Copy button. */
+  markCopied() {
+    this.#copyButton?.markCopied();
+  }
+
   addText(text, index) {
     this.#hasText = true;
     if (this.#disposed) return;
@@ -278,13 +400,8 @@ export class Card {
     }
     this.#insert(part, index);
 
-    const button = el("button", "secondary", t("copy"));
-    button.type = "button";
-    button.addEventListener("click", async () => {
-      button.textContent = (await copyText(text)) ? t("copied") : t("copyFailed");
-      setTimeout(() => (button.textContent = t("copy")), 1500);
-    });
-    this.#meta.append(button);
+    this.#copyButton = new CopyButton(text);
+    this.#meta.append(this.#copyButton.element);
   }
 
   /**
@@ -321,7 +438,8 @@ export class Card {
 
   #offerSaveAll() {
     if (this.#saveAll) return;
-    this.#saveAll = el("button", "secondary", t("saveAll"));
+    this.#saveAll = el("button", "secondary with-icon");
+    showIcons(this.#saveAll, [DOWNLOAD_ALL_PATH], t("saveAll"));
     this.#saveAll.type = "button";
     // One archive instead of one download per file: Safari cancels a running
     // download as soon as the page starts the next one.

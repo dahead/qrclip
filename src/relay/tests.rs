@@ -2,7 +2,29 @@ use super::*;
 
 const HOST: Role = Role::Host {
     capacity: DEFAULT_CAPACITY,
+    when_full: WhenFull::Refuse,
 };
+const ASKING_HOST: Role = Role::Host {
+    capacity: DEFAULT_CAPACITY,
+    when_full: WhenFull::Knock,
+};
+
+/// The last list of waiting devices the host received.
+fn last_knocks(rx: &mut mpsc::Receiver<Message>) -> Vec<String> {
+    let mut last = None;
+    while let Ok(Message::Text(t)) = rx.try_recv() {
+        let json: serde_json::Value = serde_json::from_str(&t).unwrap();
+        if json["type"] == "knocks" {
+            last = Some(json);
+        }
+    }
+    last.expect("no list of waiting devices received")["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d.as_str().unwrap().to_owned())
+        .collect()
+}
 
 fn text_of(msg: Option<Message>) -> String {
     match msg {
@@ -135,7 +157,15 @@ async fn guests_only_see_and_reach_the_host() {
     let relay = Relay::new();
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay
-        .join("r", "pc", Role::Host { capacity: 3 }, tx)
+        .join(
+            "r",
+            "pc",
+            Role::Host {
+                capacity: 3,
+                when_full: WhenFull::Refuse,
+            },
+            tx,
+        )
         .expect("host");
     let (tx, mut rx_a) = mpsc::channel(16);
     let a = relay.join("r", "a", Role::Guest, tx).expect("a");
@@ -259,4 +289,117 @@ async fn same_device_replaces_its_old_connection() {
         text_of(rx_pc.recv().await),
         r#"{"type":"msg","from":"phone","data":"abc"}"#
     );
+}
+
+#[tokio::test]
+async fn a_full_room_lets_devices_knock_when_the_host_asks_for_it() {
+    let relay = Relay::new();
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
+    let (tx, mut rx_a) = mpsc::channel(16);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+    let (tx, mut rx_b) = mpsc::channel(16);
+    let b = relay.join("r", "b", Role::Guest, tx).expect("b knocks");
+
+    assert_eq!(text_of(rx_b.recv().await), r#"{"type":"knocking"}"#);
+    assert_eq!(last_knocks(&mut rx_pc), ["b"]);
+    // Outside the room it reaches nobody, and only the host lets it in.
+    relay.forward("r", b, None, "abc");
+    relay.admit("r", b, "b");
+    relay.admit("r", a, "b");
+    assert!(rx_pc.try_recv().is_err());
+    assert!(rx_b.try_recv().is_err());
+
+    relay.admit("r", pc, "b");
+    assert_eq!(last_devices(&mut rx_b), ["pc"]);
+    assert_eq!(last_devices(&mut rx_a), ["pc"]);
+    relay.forward("r", b, None, "abc");
+    let mut from_b = None;
+    let mut knocks = None;
+    while let Ok(Message::Text(t)) = rx_pc.try_recv() {
+        let json: serde_json::Value = serde_json::from_str(&t).unwrap();
+        match json["type"].as_str() {
+            Some("msg") => from_b = Some(json),
+            Some("knocks") => knocks = Some(json),
+            _ => {}
+        }
+    }
+    assert_eq!(from_b.expect("message from b")["from"], "b");
+    assert_eq!(
+        knocks.expect("waiting list")["devices"],
+        serde_json::json!([])
+    );
+
+    // The seat was added for b alone: the next device has to knock again.
+    let (tx, mut rx_c) = mpsc::channel(16);
+    relay.join("r", "c", Role::Guest, tx).expect("c knocks");
+    assert_eq!(text_of(rx_c.recv().await), r#"{"type":"knocking"}"#);
+}
+
+#[tokio::test]
+async fn knocking_ends_when_the_host_denies_it_or_turns_it_off() {
+    let relay = Relay::new();
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
+    let (tx, _rx_a) = mpsc::channel(16);
+    relay.join("r", "a", Role::Guest, tx).expect("a");
+    let (tx, mut rx_b) = mpsc::channel(16);
+    relay.join("r", "b", Role::Guest, tx).expect("b knocks");
+    let (tx, mut rx_c) = mpsc::channel(16);
+    let c = relay.join("r", "c", Role::Guest, tx).expect("c knocks");
+    assert_eq!(last_knocks(&mut rx_pc), ["b", "c"]);
+
+    // Denied devices stay out like removed ones.
+    relay.remove_device("r", pc, "b");
+    assert_eq!(text_of(rx_b.recv().await), r#"{"type":"knocking"}"#);
+    assert_eq!(close_code(rx_b.recv().await), 4004);
+    assert_eq!(last_knocks(&mut rx_pc), ["c"]);
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "b", Role::Guest, tx),
+        Err(JoinError::Removed)
+    );
+
+    // A guest cannot change what happens to a full room.
+    relay.set_when_full("r", c, WhenFull::Refuse);
+    assert!(rx_pc.try_recv().is_err());
+
+    relay.set_when_full("r", pc, WhenFull::Refuse);
+    assert_eq!(text_of(rx_c.recv().await), r#"{"type":"knocking"}"#);
+    assert_eq!(close_code(rx_c.recv().await), 4002);
+    assert!(last_knocks(&mut rx_pc).is_empty());
+    let (tx, _rx) = mpsc::channel(8);
+    assert_eq!(
+        relay.join("r", "c", Role::Guest, tx),
+        Err(JoinError::RoomFull)
+    );
+}
+
+#[tokio::test]
+async fn a_returning_host_learns_who_is_waiting() {
+    let relay = Relay::new();
+    let (tx, _rx) = mpsc::channel(16);
+    let old_pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
+    let (tx, _rx_a) = mpsc::channel(16);
+    let a = relay.join("r", "a", Role::Guest, tx).expect("a");
+    let (tx, _rx_b) = mpsc::channel(16);
+    let b = relay.join("r", "b", Role::Guest, tx).expect("b knocks");
+
+    relay.leave("r", old_pc);
+    let (tx, mut rx_pc) = mpsc::channel(16);
+    let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host again");
+    assert_eq!(last_knocks(&mut rx_pc), ["b"]);
+
+    // A waiting device that gives up disappears from the list.
+    relay.leave("r", b);
+    assert!(last_knocks(&mut rx_pc).is_empty());
+
+    // The room lives as long as anyone is connected, waiting devices included.
+    let (tx, _rx_c) = mpsc::channel(16);
+    let c = relay.join("r", "c", Role::Guest, tx).expect("c knocks");
+    relay.leave("r", a);
+    relay.leave("r", pc);
+    assert_eq!(relay.room_count(), 1);
+    relay.leave("r", c);
+    assert_eq!(relay.room_count(), 0);
 }

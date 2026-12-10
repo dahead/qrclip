@@ -2,7 +2,7 @@
 
 import { MAX_BYTES, TooLargeError, isPreviewable } from "./codec.js";
 import { confirmInPlace } from "./confirm.js";
-import { Card, copyText, el, formatSize } from "./history.js";
+import { Card, copyText, el, formatSize, showIcons } from "./history.js";
 import { t } from "./i18n.js";
 
 const MAX_MB = MAX_BYTES / (1024 * 1024);
@@ -23,6 +23,9 @@ class Attachment {
   }
 }
 
+const TRASH_PATH = "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6";
+const PAPERCLIP_PATH = "M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48";
+
 /**
  * The files waiting in the composer. Nothing leaves the device until the
  * user sends, so a wrong pick can still be taken back.
@@ -30,9 +33,12 @@ class Attachment {
 class AttachmentTray {
   #list;
   #items = new Map();
+  #onChange;
 
-  constructor(list) {
+  /** onChange: called whenever a file was added or taken out. */
+  constructor(list, onChange) {
     this.#list = list;
+    this.#onChange = onChange;
   }
 
   get isEmpty() {
@@ -75,6 +81,7 @@ class AttachmentTray {
     this.#items.set(attachment, item);
     this.#list.append(item);
     this.#list.hidden = false;
+    this.#onChange();
   }
 
   #remove(attachment) {
@@ -82,6 +89,7 @@ class AttachmentTray {
     this.#items.delete(attachment);
     attachment.release();
     this.#list.hidden = this.isEmpty;
+    this.#onChange();
   }
 }
 
@@ -105,7 +113,7 @@ export function attachConversation(
   const cards = new Map();
   // Groups still missing parts: sender and group id -> { card, received, copied }.
   const incoming = new Map();
-  const tray = new AttachmentTray(attachments);
+  const tray = new AttachmentTray(attachments, () => updateButtons());
   let peers = 0;
 
   const show = (card, sending = null) => {
@@ -139,6 +147,7 @@ export function attachConversation(
     return t("clearHistoryConfirm");
   };
 
+  showIcons(clearButton, [TRASH_PATH], t("clearHistory"));
   confirmInPlace(clearButton, clearQuestion, () => {
     for (const card of [...cards.keys()]) drop(card);
   });
@@ -198,15 +207,22 @@ export function attachConversation(
 
   // Reading and compressing takes a moment; prevent double submits.
   let busy = false;
+  const nothingToSend = () => !input.value.trim() && tray.isEmpty;
+  const updateButtons = () => {
+    sendButton.disabled = busy || nothingToSend();
+    fileButton.disabled = busy;
+  };
+  input.addEventListener("input", updateButtons);
+  updateButtons();
   const exclusive = async (task) => {
     if (busy) return;
     busy = true;
-    sendButton.disabled = fileButton.disabled = true;
+    updateButtons();
     try {
       await task();
     } finally {
       busy = false;
-      sendButton.disabled = fileButton.disabled = false;
+      updateButtons();
     }
   };
 
@@ -214,7 +230,7 @@ export function attachConversation(
     const text = input.value.trim() ? input.value : "";
     const files = tray.files;
     error.textContent = "";
-    if (!text && files.length === 0) return;
+    if (nothingToSend()) return;
     return exclusive(async () => {
       let ids;
       try {
@@ -247,6 +263,7 @@ export function attachConversation(
   };
 
   sendButton.addEventListener("click", send);
+  showIcons(fileButton, [PAPERCLIP_PATH], t("file"));
   fileButton.addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => {
     const files = [...fileInput.files];
@@ -268,6 +285,10 @@ export function attachConversation(
 
   channel.addEventListener("peers", ({ detail }) => {
     peers = detail.count;
+    // Without a peer a message waits in the queue, and the button says so
+    // before the press instead of the entry after it.
+    sendButton.textContent = peers > 0 ? t("send") : t("sendLater");
+    sendButton.classList.toggle("deferred", peers === 0);
     for (const sending of unfinished) refresh(sending);
   });
 
@@ -296,6 +317,7 @@ export function attachConversation(
     entry.card.addText(detail.text, detail.group.index);
     if (autoCopy && !entry.card.disposed && document.hasFocus() && (await copyText(detail.text))) {
       entry.copied = true;
+      entry.card.markCopied();
       label();
     }
   });
@@ -366,6 +388,7 @@ export function attachStatus(channel, statusEl, peerName) {
   let peers = 0;
   const render = () => {
     if (blocked === "full") setStatus(statusEl, t("statusFull"), "error");
+    else if (blocked === "knocking") setStatus(statusEl, t("statusKnocking"), "wait");
     else if (blocked === "replaced") setStatus(statusEl, t("statusReplaced"), "error");
     else if (!online) setStatus(statusEl, t("statusOffline"), "error");
     else if (peers > 1) setStatus(statusEl, t("statusConnectedCount", { count: peers }), "ok");

@@ -2,7 +2,7 @@
 // Reconnects on its own, because phones drop connections when the screen locks.
 
 import { decodeBytes, encodeFile, encodeText, fileBlob, splitParts } from "./codec.js";
-import { keyBytesOf, open, randomId, seal } from "./crypto.js";
+import { formatPairing, keyBytesOf, open, parsePairing, randomId, seal } from "./crypto.js";
 import { Inbox, Outbox } from "./transfer.js";
 
 // Must stay below the server's message limit (1 MiB).
@@ -26,6 +26,10 @@ const BLOCKED_BY_CODE = new Map([
 ]);
 /** How long ending the pairing waits for the server to confirm it. */
 const END_TIMEOUT_MS = 1000;
+/** How long the host waits for phones to confirm a new key; a locked phone answers late. */
+const HANDOVER_TIMEOUT_MS = 3000;
+/** How long a device list that still lacks the devices moving along is held back. */
+const REJOIN_GRACE_MS = 2000;
 
 /**
  * The PC showing the QR code connects as host and sets the group size
@@ -36,9 +40,14 @@ const END_TIMEOUT_MS = 1000;
  *  - "state" { online, blocked } server connection; blocked is null,
  *                               "full" (pairing is full),
  *                               "replaced" (opened in another tab),
- *                               "removed" (the PC removed this device) or
- *                               "ended" (the PC ended the pairing)
+ *                               "removed" (the PC removed this device),
+ *                               "ended" (the PC ended the pairing) or
+ *                               "knocking" (the pairing is full and the PC
+ *                               is asked whether to let this device in)
  *  - "peers" { count, devices } reachable devices (device IDs)
+ *  - "knocks" { devices }       host only: devices waiting to be let in
+ *  - "pairing" { pairing }      phone only: the host handed over a new pairing,
+ *                               which replaces the stored one from now on
  *  - "text"  { id, from, group, text }  received text (already acknowledged)
  *  - "file"  { id, from, group, name, type, blob }  received file (already acknowledged)
  *            group is { id, index, size }: the message's place among those
@@ -53,6 +62,7 @@ export class Channel extends EventTarget {
   #deviceId;
   #host;
   #capacity;
+  #knock;
   #removed;
   #key;
   #ws = null;
@@ -61,19 +71,33 @@ export class Channel extends EventTarget {
   #closed = false;
   #blocked = null;
   #hiddenAt = 0;
+  #reachable = [];
+  // Host: the handover in progress as { id, waiting, confirmed, finish }.
+  #handover = null;
+  // Host: the socket of the pairing just left, ended once the new room stands.
+  #retiring = null;
+  // Phone: { pairing, host } to move to as soon as the host leaves this room.
+  #successor = null;
+  // After a move: { devices, listed, timer } while the devices moving along
+  // are still on their way, so the page does not briefly look unpaired.
+  #awaited = null;
   #inbox = new Inbox();
   #outbox = new Outbox(
     (device, header, body) => this.#send(header, body, device),
     () => (this.#ws?.bufferedAmount ?? 0) > 0,
   );
 
-  /** removed: device IDs the host removed earlier in this pairing. */
-  constructor(pairing, deviceId, { host = false, capacity = 2, removed = [] } = {}) {
+  /**
+   * knock: the host is asked about devices that find the pairing full.
+   * removed: device IDs the host removed earlier in this pairing.
+   */
+  constructor(pairing, deviceId, { host = false, capacity = 2, knock = false, removed = [] } = {}) {
     super();
     this.#pairing = pairing;
     this.#deviceId = deviceId;
     this.#host = host;
     this.#capacity = capacity;
+    this.#knock = knock;
     this.#removed = new Set(removed);
     this.#key = keyBytesOf(pairing);
     document.addEventListener("visibilitychange", () => {
@@ -89,7 +113,7 @@ export class Channel extends EventTarget {
   connect() {
     this.#closed = false;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const role = this.#host ? `&h=1&c=${this.#capacity}` : "";
+    const role = this.#host ? `&h=1&c=${this.#capacity}${this.#knock ? "&k=1" : ""}` : "";
     const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}${role}`);
     this.#ws = ws;
     ws.onopen = () => {
@@ -100,7 +124,14 @@ export class Channel extends EventTarget {
     ws.onclose = (event) => {
       if (this.#ws !== ws) return;
       this.#ws = null;
-      this.#blocked = BLOCKED_BY_CODE.get(event.code) ?? this.#blocked;
+      // The host ends the old room once the new one stands.
+      if (this.#successor) {
+        this.#follow();
+        return;
+      }
+      // Knocking ends with the connection; the next one starts over.
+      const before = this.#blocked === "knocking" ? null : this.#blocked;
+      this.#blocked = BLOCKED_BY_CODE.get(event.code) ?? before;
       this.#lost();
       // No reconnect after "replaced", otherwise two tabs of one device evict
       // each other forever; this tab reconnects once it becomes visible again.
@@ -112,6 +143,9 @@ export class Channel extends EventTarget {
   close() {
     this.#closed = true;
     clearTimeout(this.#retryTimer);
+    clearTimeout(this.#awaited?.timer);
+    this.#awaited = null;
+    this.#successor = null;
     this.#ws?.close();
     this.#ws = null;
   }
@@ -124,8 +158,25 @@ export class Channel extends EventTarget {
   }
 
   /**
+   * Host only: whether a device that finds the pairing full may wait and ask
+   * to be let in. Turning it off sends the waiting devices away.
+   */
+  setKnocking(knock) {
+    this.#knock = knock;
+    this.#sendControl({ type: "knock", on: knock });
+  }
+
+  /**
+   * Host only: lets a waiting device in. The server adds a seat for it, so
+   * the capacity is one higher afterwards unless it was at its maximum.
+   */
+  admit(device) {
+    this.#sendControl({ type: "admit", device });
+  }
+
+  /**
    * Host only: the device is disconnected, refused from now on and no longer
-   * waited for with pending messages.
+   * waited for with pending messages. Also turns down a waiting device.
    */
   removeDevice(device) {
     this.#removed.add(device);
@@ -151,6 +202,52 @@ export class Channel extends EventTarget {
       });
       this.#sendControl({ type: "end" });
     });
+  }
+
+  /**
+   * Host only, first half of renewing the key: offers the new pairing to
+   * every connected phone over the current, still encrypted channel. Resolves
+   * with { offered, confirmed } (device IDs) once all of them confirmed or
+   * the wait is over. A phone that got the offer follows on its own when the
+   * host leaves, even if its confirmation was lost, so the host has to move
+   * after this in any case.
+   */
+  handOver(pairing) {
+    const offered = [...this.#reachable];
+    const id = randomId();
+    for (const device of offered) this.#send({ t: "rekey", id, p: formatPairing(pairing) }, undefined, device);
+    return new Promise((resolve) => {
+      const confirmed = [];
+      const finish = () => {
+        clearTimeout(timer);
+        this.#handover = null;
+        resolve({ offered, confirmed });
+      };
+      const timer = setTimeout(finish, HANDOVER_TIMEOUT_MS);
+      this.#handover = { id, waiting: new Set(offered), confirmed, finish };
+      if (offered.length === 0) finish();
+    });
+  }
+
+  /**
+   * Host only, second half: continues under the new pairing. Queued messages
+   * and device IDs stay, so nothing is lost. followers are the devices
+   * expected to arrive right behind.
+   */
+  moveTo(pairing, followers) {
+    const old = this.#ws;
+    this.#ws = null;
+    if (old) {
+      // Still open, so the phones do not see the host leave before the new room exists.
+      old.onmessage = null;
+      this.#retiring = old;
+    }
+    this.#adopt(pairing, followers);
+  }
+
+  /** Stops waiting for a device with pending messages, without locking it out. */
+  forgetDevice(device) {
+    for (const delivery of this.#outbox.forget(device)) this.#emitDelivery(delivery);
   }
 
   /** Takes own messages that are not delivered yet out of the queue. */
@@ -197,7 +294,18 @@ export class Channel extends EventTarget {
     } catch {
       return;
     }
-    if (event.type === "peers") this.#setPeers(Array.isArray(event.devices) ? event.devices : []);
+    if (event.type === "peers") {
+      const devices = Array.isArray(event.devices) ? event.devices : [];
+      this.#retireOldRoom();
+      // A host that vanished after its offer has moved or will come back moved.
+      if (this.#successor && !devices.includes(this.#successor.host)) this.#follow();
+      else this.#setPeers(devices);
+    }
+    if (event.type === "knocking") {
+      this.#blocked = "knocking";
+      this.#emitState(true);
+    }
+    if (event.type === "knocks" && Array.isArray(event.devices)) this.#setKnocks(event.devices);
     if (event.type === "msg" && typeof event.from === "string") {
       this.#handlePayload(event.from, open(this.#key, event.data));
     }
@@ -217,6 +325,14 @@ export class Channel extends EventTarget {
       if (delivery) this.#emitDelivery(delivery);
       return;
     }
+    if (header.t === "rekey") {
+      this.#acceptSuccessor(from, header);
+      return;
+    }
+    if (header.t === "rekeyed") {
+      this.#confirmHandover(from, header.id);
+      return;
+    }
     if (header.t !== "part" || !Number.isInteger(header.i)) return;
     // Ack duplicates too: the first ack may have been lost.
     this.#send({ t: "ack", id: header.id, i: header.i }, undefined, from);
@@ -230,6 +346,61 @@ export class Channel extends EventTarget {
     else this.#emit("text", { id, from, group, text: new TextDecoder().decode(raw) });
   }
 
+  /** Phones reach only the host, so the offer can only come from it. */
+  #acceptSuccessor(from, header) {
+    const pairing = this.#host ? null : parsePairing(header.p);
+    if (!pairing) return;
+    this.#successor = { pairing, host: from };
+    this.#emit("pairing", { pairing });
+    this.#send({ t: "rekeyed", id: header.id }, undefined, from);
+  }
+
+  #confirmHandover(from, id) {
+    const handover = this.#handover;
+    if (!handover || handover.id !== id || !handover.waiting.delete(from)) return;
+    handover.confirmed.push(from);
+    if (handover.waiting.size === 0) handover.finish();
+  }
+
+  #follow() {
+    const { pairing, host } = this.#successor;
+    const old = this.#ws;
+    this.#ws = null;
+    old?.close();
+    this.#adopt(pairing, [host]);
+  }
+
+  /** The caller has already let go of the old socket. */
+  #adopt(pairing, expected) {
+    this.#pairing = pairing;
+    this.#key = keyBytesOf(pairing);
+    this.#successor = null;
+    this.#blocked = null;
+    clearTimeout(this.#retryTimer);
+    clearTimeout(this.#awaited?.timer);
+    this.#awaited =
+      expected.length > 0 ? { devices: expected, listed: [], timer: setTimeout(() => this.#stopAwaiting(), REJOIN_GRACE_MS) } : null;
+    this.connect();
+  }
+
+  #stopAwaiting() {
+    const { listed } = this.#awaited;
+    this.#awaited = null;
+    this.#setPeers(listed);
+  }
+
+  /**
+   * Ending the old room tells its remaining phones to move along, or to
+   * forget the pairing if they never got the new one.
+   */
+  #retireOldRoom() {
+    const old = this.#retiring;
+    if (!old) return;
+    this.#retiring = null;
+    if (old.readyState === WebSocket.OPEN) old.send(JSON.stringify({ type: "end" }));
+    old.close();
+  }
+
   #emitDelivery(delivery) {
     this.#emit("delivery", delivery);
     if (delivery.delivered === delivery.total) this.#emit("ack", { id: delivery.id });
@@ -241,17 +412,33 @@ export class Channel extends EventTarget {
       this.#blocked = null;
       this.#emitState(true);
     }
+    if (this.#awaited) {
+      if (!this.#awaited.devices.every((device) => listed.includes(device))) {
+        this.#awaited.listed = listed;
+        return;
+      }
+      clearTimeout(this.#awaited.timer);
+      this.#awaited = null;
+    }
     // The server forgets removals when the room was empty in between, so a
     // removed device that slipped back in is removed again.
     const devices = listed.filter((device) => !this.#removed.has(device));
     for (const device of listed) if (this.#removed.has(device)) this.#sendControl({ type: "remove", device });
+    this.#reachable = devices;
     this.#emit("peers", { count: devices.length, devices });
     this.#outbox.setDevices(devices);
+  }
+
+  /** A device the host turned down earlier is turned down again. */
+  #setKnocks(listed) {
+    for (const device of listed) if (this.#removed.has(device)) this.#sendControl({ type: "remove", device });
+    this.#emit("knocks", { devices: listed.filter((device) => !this.#removed.has(device)) });
   }
 
   #lost() {
     this.#emitState(false);
     this.#setPeers([]);
+    if (this.#host) this.#emit("knocks", { devices: [] });
   }
 
   #scheduleReconnect() {
@@ -263,6 +450,11 @@ export class Channel extends EventTarget {
 
   #reconnectNow(force) {
     if (this.#closed) return;
+    // The old room may be gone by now; the new one is where the host is.
+    if (this.#successor && (force || !this.#ws)) {
+      this.#follow();
+      return;
+    }
     if (this.#ws) {
       if (!force) return;
       // Its onclose is ignored because #ws no longer points to it.

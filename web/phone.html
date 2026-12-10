@@ -22,13 +22,16 @@
     </section>
 
     <div id="paired" class="stack" hidden>
-      <p id="status" class="status" data-kind="wait" data-i18n="connecting">Connecting …</p>
-      <section class="card when-unpaired" hidden>
+      <div class="status-row">
+        <p id="status" class="status" data-kind="wait" data-i18n="connecting">Connecting …</p>
+        <button id="unpair" type="button" class="secondary with-icon icon-only"></button>
+      </div>
+      <section id="away" class="card when-unpaired" hidden>
         <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the qrclip page still open on the PC? If it shows a new QR code, scan it again.</p>
         <div id="scan-away" class="scan"></div>
       </section>
 
-      <section class="card when-paired" hidden>
+      <section class="card">
         <label for="input" data-i18n="sendToPc">Send to the PC</label>
         <textarea id="input" rows="3" placeholder="Paste or type a text …" data-i18n-placeholder="placeholderPhone"></textarea>
         <ul id="attachments" class="attachments" hidden></ul>
@@ -36,7 +39,7 @@
         <div class="toolbar">
           <input id="file-input" type="file" multiple hidden>
           <button id="paste" type="button" class="secondary" hidden data-i18n="paste">Paste</button>
-          <button id="file" type="button" class="secondary" data-i18n="file">File</button>
+          <button id="file" type="button" class="secondary with-icon icon-only"></button>
           <button id="send" type="button" data-i18n="send">Send</button>
         </div>
       </section>
@@ -44,8 +47,7 @@
       <ul id="history" class="history" aria-live="polite"></ul>
 
       <div class="toolbar">
-        <button id="clear-history" type="button" class="secondary" hidden data-i18n="clearHistory">Clear history</button>
-        <button id="unpair" type="button" class="secondary" data-i18n="unpair">Unpair</button>
+        <button id="clear-history" type="button" class="secondary with-icon icon-only" hidden></button>
       </div>
     </div>
   </main>

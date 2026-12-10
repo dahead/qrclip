@@ -21,6 +21,8 @@ pub const DEFAULT_CAPACITY: usize = 2;
 pub const MAX_CAPACITY: usize = 8;
 /// Bounds the memory a host can claim by removing made-up device IDs.
 const MAX_REMOVED: usize = 64;
+/// Bounds the connections a full room holds open for devices nobody let in.
+const MAX_KNOCKERS: usize = 8;
 
 pub type PeerId = u64;
 pub type PeerSender = mpsc::Sender<Message>;
@@ -99,6 +101,13 @@ pub enum ServerEvent<'a> {
         from: &'a str,
         data: &'a str,
     },
+    /// For a device that found the room full and now waits for the host's
+    /// approval.
+    Knocking,
+    /// For the host: the devices waiting for its approval.
+    Knocks {
+        devices: Vec<&'a str>,
+    },
 }
 
 impl ServerEvent<'_> {
@@ -118,8 +127,27 @@ struct Peer {
     sender: PeerSender,
 }
 
+/// A device that found the room full and waits for the host to let it in. It
+/// neither sees nor reaches anyone.
+struct Knocker {
+    device: String,
+    sender: PeerSender,
+}
+
+/// What happens to a device that finds the room full.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhenFull {
+    /// It is turned away, so nobody learns about a pairing by trying.
+    #[default]
+    Refuse,
+    /// It waits, and the host is asked whether to let it in.
+    Knock,
+}
+
 struct Room {
     peers: HashMap<PeerId, Peer>,
+    knockers: HashMap<PeerId, Knocker>,
+    when_full: WhenFull,
     /// Counts the host. A seat stays free for the host even while it is
     /// disconnected, so it gets back in after a reload.
     capacity: usize,
@@ -132,6 +160,8 @@ impl Room {
     fn new() -> Self {
         Self {
             peers: HashMap::new(),
+            knockers: HashMap::new(),
+            when_full: WhenFull::default(),
             capacity: DEFAULT_CAPACITY,
             removed: HashSet::new(),
         }
@@ -149,6 +179,36 @@ impl Room {
         self.peers.values().filter(|peer| !peer.host).count()
     }
 
+    fn is_full(&self) -> bool {
+        self.guests() + 1 >= self.capacity
+    }
+
+    fn is_empty(&self) -> bool {
+        self.peers.is_empty() && self.knockers.is_empty()
+    }
+
+    /// Returns the waiting devices that are turned away by the change.
+    fn set_when_full(&mut self, when_full: WhenFull) -> Vec<PeerSender> {
+        self.when_full = when_full;
+        match when_full {
+            WhenFull::Knock => Vec::new(),
+            WhenFull::Refuse => self.take_knockers(|_| true),
+        }
+    }
+
+    fn take_knockers(&mut self, matches: impl Fn(&Knocker) -> bool) -> Vec<PeerSender> {
+        let ids: Vec<PeerId> = self
+            .knockers
+            .iter()
+            .filter(|(_, knocker)| matches(knocker))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.iter()
+            .filter_map(|id| self.knockers.remove(id))
+            .map(|knocker| knocker.sender)
+            .collect()
+    }
+
     fn visible_to<'a>(&'a self, viewer: &'a Peer) -> impl Iterator<Item = &'a Peer> {
         self.peers
             .values()
@@ -158,7 +218,10 @@ impl Room {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Role {
-    Host { capacity: usize },
+    Host {
+        capacity: usize,
+        when_full: WhenFull,
+    },
     Guest,
 }
 
@@ -174,6 +237,12 @@ pub fn clamp_capacity(capacity: usize) -> usize {
     capacity.clamp(DEFAULT_CAPACITY, MAX_CAPACITY)
 }
 
+fn close_all(senders: Vec<PeerSender>, reason: CloseReason) {
+    for sender in senders {
+        let _ = sender.try_send(reason.to_message());
+    }
+}
+
 impl Relay {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
@@ -186,7 +255,8 @@ impl Relay {
     }
 
     /// An older connection of the same device is removed; dropping its sender
-    /// ends its session.
+    /// ends its session. A device that has to knock gets an ID as well, but
+    /// stays outside until the host admits it.
     pub fn join(
         &self,
         room: &str,
@@ -195,6 +265,9 @@ impl Relay {
         sender: PeerSender,
     ) -> Result<PeerId, JoinError> {
         let id = self.next_peer_id.fetch_add(1, Ordering::Relaxed);
+        let seated;
+        let knocks_changed;
+        let turned_away;
         {
             let mut rooms = self.rooms();
             let room_count = rooms.len();
@@ -204,54 +277,86 @@ impl Relay {
                 None => rooms.entry(room.to_owned()).or_insert_with(Room::new),
             };
             entry.peers.retain(|_, peer| peer.device != device);
-            let host = match role {
-                Role::Host { capacity } => {
+            let knocked_before = !entry
+                .take_knockers(|knocker| knocker.device == device)
+                .is_empty();
+            match role {
+                Role::Host {
+                    capacity,
+                    when_full,
+                } => {
                     // A second host would be another PC using the same code.
                     if entry.host().is_some() {
                         return Err(JoinError::RoomFull);
                     }
                     entry.capacity = clamp_capacity(capacity);
-                    true
+                    turned_away = entry.set_when_full(when_full);
+                    seated = true;
+                    // The returning host has to learn who is waiting.
+                    knocks_changed = knocked_before || !entry.knockers.is_empty();
                 }
                 Role::Guest => {
                     if entry.removed.contains(device) {
                         return Err(JoinError::Removed);
                     }
-                    if entry.guests() + 1 >= entry.capacity {
+                    turned_away = Vec::new();
+                    seated = !entry.is_full();
+                    if !seated
+                        && (entry.when_full == WhenFull::Refuse
+                            || entry.knockers.len() >= MAX_KNOCKERS)
+                    {
                         return Err(JoinError::RoomFull);
                     }
-                    false
+                    knocks_changed = knocked_before || !seated;
                 }
-            };
+            }
             let device = device.to_owned();
-            entry.peers.insert(
-                id,
-                Peer {
-                    device,
-                    host,
-                    sender,
-                },
-            );
+            if seated {
+                let host = matches!(role, Role::Host { .. });
+                entry.peers.insert(
+                    id,
+                    Peer {
+                        device,
+                        host,
+                        sender,
+                    },
+                );
+            } else {
+                if let Some(message) = ServerEvent::Knocking.to_message() {
+                    let _ = sender.try_send(message);
+                }
+                entry.knockers.insert(id, Knocker { device, sender });
+            }
         }
-        self.announce_peers(room);
+        close_all(turned_away, CloseReason::RoomFull);
+        if seated {
+            self.announce_peers(room);
+        }
+        if knocks_changed {
+            self.announce_knocks(room);
+        }
         Ok(id)
     }
 
     pub fn leave(&self, room: &str, id: PeerId) {
-        let removed = {
+        let (left, stopped_knocking) = {
             let mut rooms = self.rooms();
             let Some(entry) = rooms.get_mut(room) else {
                 return;
             };
-            let removed = entry.peers.remove(&id).is_some();
-            if entry.peers.is_empty() {
+            let left = entry.peers.remove(&id).is_some();
+            let stopped_knocking = entry.knockers.remove(&id).is_some();
+            if entry.is_empty() {
                 rooms.remove(room);
             }
-            removed
+            (left, stopped_knocking)
         };
         // Connections that were already replaced do not change the peer count.
-        if removed {
+        if left {
             self.announce_peers(room);
+        }
+        if stopped_knocking {
+            self.announce_knocks(room);
         }
     }
 
@@ -265,9 +370,68 @@ impl Relay {
         }
     }
 
+    /// Only the host may change it. Turning knocking off sends the waiting
+    /// devices away like any other device that finds the room full.
+    pub fn set_when_full(&self, room: &str, from: PeerId, when_full: WhenFull) {
+        let turned_away = {
+            let mut rooms = self.rooms();
+            match rooms.get_mut(room) {
+                Some(entry) if entry.is_host(from) => entry.set_when_full(when_full),
+                _ => return,
+            }
+        };
+        if turned_away.is_empty() {
+            return;
+        }
+        close_all(turned_away, CloseReason::RoomFull);
+        self.announce_knocks(room);
+    }
+
+    /// Only the host may do this. The group grows by one seat for the waiting
+    /// device in the same step, so nobody else can take that seat.
+    pub fn admit(&self, room: &str, from: PeerId, device: &str) {
+        {
+            let mut rooms = self.rooms();
+            let Some(entry) = rooms.get_mut(room) else {
+                return;
+            };
+            if !entry.is_host(from) {
+                return;
+            }
+            let Some(id) = entry
+                .knockers
+                .iter()
+                .find(|(_, knocker)| knocker.device == device)
+                .map(|(id, _)| *id)
+            else {
+                return;
+            };
+            entry.capacity = clamp_capacity(entry.capacity + 1);
+            // At the largest group size only a free seat is left to give.
+            if entry.is_full() {
+                return;
+            }
+            if let Some(Knocker { device, sender }) = entry.knockers.remove(&id) {
+                let host = false;
+                entry.peers.insert(
+                    id,
+                    Peer {
+                        device,
+                        host,
+                        sender,
+                    },
+                );
+            }
+        }
+        self.announce_peers(room);
+        self.announce_knocks(room);
+    }
+
     /// Only the host may do this. The device is closed with the reason
-    /// "removed" and refused from then on, also when it is away right now.
+    /// "removed" and refused from then on, also when it is away right now or
+    /// was only waiting to be let in.
     pub fn remove_device(&self, room: &str, from: PeerId, device: &str) {
+        let knocking;
         let closed: Vec<PeerSender> = {
             let mut rooms = self.rooms();
             let Some(entry) = rooms.get_mut(room) else {
@@ -285,22 +449,25 @@ impl Relay {
                 .filter(|(_, peer)| !peer.host && peer.device == device)
                 .map(|(id, _)| *id)
                 .collect();
+            knocking = entry.take_knockers(|knocker| knocker.device == device);
             ids.iter()
                 .filter_map(|id| entry.peers.remove(id))
                 .map(|peer| peer.sender)
                 .collect()
         };
-        if closed.is_empty() {
-            return;
+        if !closed.is_empty() {
+            close_all(closed, CloseReason::Removed);
+            self.announce_peers(room);
         }
-        for sender in closed {
-            let _ = sender.try_send(CloseReason::Removed.to_message());
+        if !knocking.is_empty() {
+            close_all(knocking, CloseReason::Removed);
+            self.announce_knocks(room);
         }
-        self.announce_peers(room);
     }
 
     /// Only the host may do this. Everyone is closed with the reason "ended",
     /// the host included, which tells it that the others were notified.
+    /// Waiting devices hold the key too, so they are told as well.
     pub fn end(&self, room: &str, from: PeerId) {
         let closed: Vec<PeerSender> = {
             let mut rooms = self.rooms();
@@ -309,12 +476,14 @@ impl Relay {
             }
             rooms
                 .remove(room)
-                .map(|entry| entry.peers.into_values().map(|peer| peer.sender).collect())
+                .map(|entry| {
+                    let peers = entry.peers.into_values().map(|peer| peer.sender);
+                    let knockers = entry.knockers.into_values().map(|knocker| knocker.sender);
+                    peers.chain(knockers).collect()
+                })
                 .unwrap_or_default()
         };
-        for sender in closed {
-            let _ = sender.try_send(CloseReason::Ended.to_message());
-        }
+        close_all(closed, CloseReason::Ended);
     }
 
     /// Sends to `to` if given and reachable, otherwise to every device the
@@ -375,6 +544,24 @@ impl Relay {
             if let Some(message) = message {
                 let _ = sender.try_send(message);
             }
+        }
+    }
+
+    /// Tells the host who is waiting, in the order they knocked.
+    fn announce_knocks(&self, room: &str) {
+        let update = self.rooms().get(room).and_then(|entry| {
+            let host = entry.host()?;
+            let mut waiting: Vec<(&PeerId, &Knocker)> = entry.knockers.iter().collect();
+            waiting.sort_by_key(|(id, _)| **id);
+            let devices = waiting
+                .iter()
+                .map(|(_, knocker)| knocker.device.as_str())
+                .collect();
+            let message = ServerEvent::Knocks { devices }.to_message()?;
+            Some((host.sender.clone(), message))
+        });
+        if let Some((sender, message)) = update {
+            let _ = sender.try_send(message);
         }
     }
 

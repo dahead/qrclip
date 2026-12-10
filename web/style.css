@@ -11,6 +11,7 @@
   --primary-text: #fafafa;
   --ok: #22c55e;
   --wait: #f59e0b;
+  --wait-text: #18181b;
   --error: #ef4444;
   --radius: 10px;
 }
@@ -76,6 +77,11 @@ h1 { margin: 0; line-height: 0; }
   color: var(--muted);
 }
 
+/* The status may wrap while the button next to it asks its question. */
+.status-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.status-row .status { min-width: 0; }
+.status-row button { flex: none; }
+
 .status::before {
   content: "";
   width: .45rem;
@@ -86,6 +92,10 @@ h1 { margin: 0; line-height: 0; }
 
 .status[data-kind="ok"]::before { background: var(--ok); }
 .status[data-kind="wait"]::before { background: var(--wait); }
+/* Waiting is the one state in which the user is expected to act, hence the slow glow. */
+.status[data-kind="wait"]::before { animation: status-pulse 2s ease-in-out infinite; }
+@keyframes status-pulse { 50% { box-shadow: 0 0 .5rem .1rem var(--wait); } }
+@media (prefers-reduced-motion: reduce) { .status[data-kind="wait"]::before { animation: none; } }
 .status[data-kind="error"]::before { background: var(--error); }
 
 .card {
@@ -162,10 +172,20 @@ button:disabled { opacity: .5; cursor: default; }
 
 button.secondary:hover, a.button.secondary:hover { opacity: 1; color: var(--text); background: var(--field); }
 
+/* Send while nobody is connected: the message goes out later. */
+button.deferred { background: var(--wait); color: var(--wait-text); animation: deferred-pulse 2s ease-in-out infinite; }
+/* With nothing to send, nothing waits either. */
+button.deferred:disabled { animation: none; }
+@keyframes deferred-pulse { 50% { box-shadow: 0 0 .7rem -.05rem var(--wait); } }
+
 .card > button { align-self: flex-end; }
 
 button.with-icon { display: inline-flex; align-items: center; gap: .45rem; }
 .with-icon svg { flex: none; }
+/* As tall as a text button, so the row does not jump when words replace the icons. */
+button.icon-only { gap: .2rem; min-height: 2.1875rem; }
+button.icon-only svg { width: 1.25rem; height: 1.25rem; }
+button.secondary[aria-pressed="true"] { color: var(--text); }
 .scan { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
 
 /* A button that asks before it does something that cannot be undone. */
@@ -175,7 +195,14 @@ button.secondary.armed, button.secondary.armed:hover { color: var(--error); back
 button.secondary.waiting { color: var(--wait); box-shadow: inset 0 0 0 1px var(--wait); animation: waiting-pulse 2s ease-in-out infinite; }
 button.secondary.waiting:hover { color: var(--wait); }
 @keyframes waiting-pulse { 50% { box-shadow: inset 0 0 0 1px var(--wait), 0 0 .6rem -.1rem var(--wait); } }
-@media (prefers-reduced-motion: reduce) { button.secondary.waiting { animation: none; } }
+@media (prefers-reduced-motion: reduce) { button.secondary.waiting, button.deferred, .device.knock { animation: none; } }
+
+.switch { display: inline-flex; align-items: center; gap: .5rem; margin-right: auto; padding-left: .25rem; cursor: pointer; font-weight: 400; }
+.switch input { appearance: none; flex: none; position: relative; width: 2rem; height: 1.15rem; margin: 0; border-radius: 1rem; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; transition: background .15s; }
+.switch input::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: .85rem; height: .85rem; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.switch input:checked { background: var(--ok); box-shadow: none; }
+.switch input:checked::before { transform: translateX(.85rem); background: #fff; }
+.switch input:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
 
 .toolbar { display: flex; gap: .25rem; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
 
@@ -217,6 +244,9 @@ button.secondary.waiting:hover { color: var(--wait); }
 /* The question is text, not a glyph, and the frame needs its own room. */
 .entry-meta .entry-delete.armed { font-size: .8125rem; line-height: inherit; margin-left: 0; }
 .entry-file a.icon.saved { color: var(--ok); }
+/* As tall as with words, so the card does not jump when "Copied" replaces the icon. */
+.entry-meta button.with-icon { min-height: 2.0625rem; }
+.entry-meta button.copied, .entry-meta button.copied:hover { color: var(--ok); }
 
 .devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .25rem; }
 .device { display: flex; align-items: center; gap: .5rem; padding: .15rem .25rem .15rem .9rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font-size: .8125rem; }
@@ -226,6 +256,11 @@ button.secondary.waiting:hover { color: var(--wait); }
 .device-state::before { content: ""; width: .4rem; height: .4rem; border-radius: 50%; background: var(--wait); }
 .device-state[data-kind="ok"]::before { background: var(--ok); }
 .device button { font-size: .8125rem; }
+/* The same glyph as on a history card; the height stays when the question replaces it. */
+.device .device-remove { font-size: 1rem; line-height: 1; color: var(--faint); min-height: 2rem; }
+.device .device-remove.armed { font-size: .8125rem; line-height: inherit; }
+/* A phone asking to join needs an answer, hence the same pulse as an open seat. */
+.device.knock { border-color: var(--wait); animation: waiting-pulse 2s ease-in-out infinite; padding-top: .25rem; padding-bottom: .25rem; }
 
 .toolbar-hint { margin-right: auto; }
 @media (hover: none) { .toolbar-hint { display: none; } }
@@ -252,6 +287,10 @@ button.secondary.waiting:hover { color: var(--wait); }
 .viewer-control:hover { color: #fff; background: rgba(0, 0, 0, .7); }
 .viewer-close { top: .5rem; right: .5rem; }
 .viewer-previous { left: .5rem; top: 50%; transform: translateY(-50%); }
+.viewer-caption { position: fixed; left: 50%; bottom: .5rem; transform: translateX(-50%); max-width: calc(100vw - 1rem); margin: 0; display: flex; gap: .75rem; padding: .3rem .7rem; border-radius: .4rem; font-size: .8125rem; color: #fff; background: rgba(0, 0, 0, .55); }
+.viewer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-position { flex: none; opacity: .75; font-variant-numeric: tabular-nums; }
+.viewer-position:empty { display: none; }
 .viewer-next { right: .5rem; top: 50%; transform: translateY(-50%); }
 
 body.dragging main { outline: 2px dashed var(--muted); outline-offset: -.5rem; border-radius: var(--radius); }

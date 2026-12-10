@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role};
+use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -39,6 +39,18 @@ pub struct ConnectParams {
     /// The host's group size, including itself.
     #[serde(default)]
     c: Option<usize>,
+    /// `k=1` when the host wants to be asked about devices that find the
+    /// pairing full.
+    #[serde(default)]
+    k: Option<u8>,
+}
+
+fn when_full(knock: bool) -> WhenFull {
+    if knock {
+        WhenFull::Knock
+    } else {
+        WhenFull::Refuse
+    }
 }
 
 impl ConnectParams {
@@ -46,6 +58,7 @@ impl ConnectParams {
         match self.h {
             Some(1) => Role::Host {
                 capacity: self.c.unwrap_or(DEFAULT_CAPACITY),
+                when_full: when_full(self.k == Some(1)),
             },
             _ => Role::Guest,
         }
@@ -58,6 +71,8 @@ impl ConnectParams {
 enum Control {
     Capacity { n: usize },
     Remove { device: String },
+    Knock { on: bool },
+    Admit { device: String },
     End,
 }
 
@@ -68,6 +83,8 @@ enum Frame<'a> {
     Data { to: Option<&'a str>, data: &'a str },
     Capacity(usize),
     Remove(String),
+    WhenFull(WhenFull),
+    Admit(String),
     End,
 }
 
@@ -76,6 +93,8 @@ fn parse_frame(text: &str) -> Option<Frame<'_>> {
         return match serde_json::from_str(text).ok()? {
             Control::Capacity { n } => Some(Frame::Capacity(n)),
             Control::Remove { device } => is_valid_id(&device).then_some(Frame::Remove(device)),
+            Control::Knock { on } => Some(Frame::WhenFull(when_full(on))),
+            Control::Admit { device } => is_valid_id(&device).then_some(Frame::Admit(device)),
             Control::End => Some(Frame::End),
         };
     }
@@ -163,6 +182,8 @@ async fn run_session(
                 Some(Frame::Data { to, data }) => relay.forward(&room, peer, to, data),
                 Some(Frame::Capacity(n)) => relay.set_capacity(&room, peer, n),
                 Some(Frame::Remove(device)) => relay.remove_device(&room, peer, &device),
+                Some(Frame::WhenFull(when_full)) => relay.set_when_full(&room, peer, when_full),
+                Some(Frame::Admit(device)) => relay.admit(&room, peer, &device),
                 Some(Frame::End) => relay.end(&room, peer),
                 None => {}
             },
@@ -220,6 +241,19 @@ mod tests {
         );
         assert_eq!(parse_frame(r#"{"type":"remove","device":"x"}"#), None);
         assert_eq!(parse_frame(r#"{"type":"end"}"#), Some(Frame::End));
+        assert_eq!(
+            parse_frame(r#"{"type":"knock","on":true}"#),
+            Some(Frame::WhenFull(WhenFull::Knock))
+        );
+        assert_eq!(
+            parse_frame(r#"{"type":"knock","on":false}"#),
+            Some(Frame::WhenFull(WhenFull::Refuse))
+        );
+        assert_eq!(
+            parse_frame(&format!(r#"{{"type":"admit","device":"{id}"}}"#)),
+            Some(Frame::Admit(id.to_owned()))
+        );
+        assert_eq!(parse_frame(r#"{"type":"admit","device":"x"}"#), None);
         assert_eq!(parse_frame("short:aGk="), None);
         assert_eq!(parse_frame(&format!("{id}:")), None);
         assert_eq!(parse_frame(r#"{"type":"other"}"#), None);

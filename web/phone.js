@@ -3,7 +3,7 @@
 import { confirmInPlace } from "./confirm.js";
 import { Channel } from "./channel.js";
 import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
-import { el, icon } from "./history.js";
+import { QR_ICON_PATH, UNLINK_PATH, el, icon, showIcons } from "./history.js";
 import { initI18n, t } from "./i18n.js";
 import { readQrCode } from "./scan.js";
 import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
@@ -52,7 +52,13 @@ function forgetPairing() {
 function takePairingFromUrl() {
   const fromUrl = parsePairing(location.hash.slice(1));
   if (!fromUrl) return null;
-  localStorage.setItem(STORAGE_KEY, formatPairing(fromUrl));
+  const scanned = formatPairing(fromUrl);
+  // The device ID belongs to the pairing: the PC refuses the ID of a phone it
+  // removed, and scanning anew is how such a phone asks to be let in again.
+  // Scanning the code it already holds keeps the ID, so it replaces its own
+  // stale connection instead of taking a second seat.
+  if (localStorage.getItem(STORAGE_KEY) !== scanned) localStorage.removeItem(DEVICE_KEY);
+  localStorage.setItem(STORAGE_KEY, scanned);
   touchContact();
   history.replaceState(null, "", location.pathname);
   return fromUrl;
@@ -92,9 +98,6 @@ const ScanFailure = Object.freeze({
   noCode: { explain: () => t("scanNoCode") },
   foreignCode: { explain: () => t("scanForeignCode") },
 });
-
-/** Three finder squares and a few dots: reads as a QR code at icon size. */
-const QR_ICON_PATH = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM15 15h.01M19.5 15h.01M15 19.5h.01M19.5 19.5h.01";
 
 /** The link a qrclip code holds, or null for any other content. */
 function pairingLinkFrom(text) {
@@ -201,10 +204,17 @@ async function main() {
   channel.addEventListener("state", ({ detail }) => {
     if (detail.blocked === "removed") unpair(Unpaired.removed);
     if (detail.blocked === "ended") unpair(Unpaired.ended);
+    // The PC is there and deciding; the hint about an absent PC would mislead.
+    if (detail.blocked === "knocking") $("away").hidden = true;
   });
   channel.addEventListener("peers", ({ detail }) => {
     pcReachable = detail.count > 0;
     if (pcReachable) touchContact();
+  });
+  // The PC renewed the key; a reload must come back with the new pairing.
+  channel.addEventListener("pairing", ({ detail }) => {
+    localStorage.setItem(STORAGE_KEY, formatPairing(detail.pairing));
+    touchContact();
   });
   contactTimer = setInterval(() => {
     if (pcReachable) touchContact();
@@ -220,6 +230,7 @@ async function main() {
     { autoCopy: false, peerName: t("peerPc") },
   );
   setupPasteButton($("input"));
+  showIcons($("unpair"), [UNLINK_PATH], t("unpair"));
   confirmInPlace(
     $("unpair"),
     () => t("unpairConfirm"),

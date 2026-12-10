@@ -16,7 +16,7 @@ export function confirmInPlace(button, question, act) {
   const disarm = () => {
     if (!armed) return;
     clearTimeout(armed.timer);
-    button.textContent = armed.label;
+    button.replaceChildren(...armed.content);
     if (armed.ariaLabel !== null) button.setAttribute("aria-label", armed.ariaLabel);
     button.classList.remove("armed");
     armed = null;
@@ -34,7 +34,7 @@ export function confirmInPlace(button, question, act) {
       return;
     }
     armed = {
-      label: button.textContent,
+      content: [...button.childNodes],
       ariaLabel: button.getAttribute("aria-label"),
       since: performance.now(),
       timer: setTimeout(disarm, ARMED_MS),
