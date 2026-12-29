@@ -38,12 +38,18 @@ Details:
   code stops working.
 - Phone page already open? **Take photo of code** pairs without the camera app.
 - The page is in English or German, depending on the browser.
+- PC and phone in different networks (phone on mobile data, PC in the office)?
+  That works with a server on the internet instead of on the PC.
 
 ## Security
 
 - End-to-end encrypted in the browser (NaCl secretbox).
 - The key is only in the QR code. The server relays ciphertext and stores
   nothing.
+- The server also delivers the page, and with it the code that handles the
+  key. Run it yourself or use one whose operator you trust. Over plain HTTP,
+  anyone in the same network could tamper with the page as well; HTTPS
+  prevents that.
 
 ## Server
 
@@ -90,7 +96,19 @@ CTID=120 bash proxmox.sh     # update qrclip in container 120
 Settings: `CTID`, `VERSION`, `CT_HOSTNAME`, `STORAGE` (default `local-lvm`),
 `TEMPLATE_STORAGE` (`local`), `BRIDGE` (`vmbr0`).
 
-**Behind Caddy with HTTPS:**
+## Server on the internet
+
+A server with a public address pairs devices that are in different
+networks, and nobody has to start a program first: open the address on the
+PC, scan, done. qrclip does not do HTTPS itself, so it runs behind a reverse
+proxy that does.
+
+```sh
+qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy \
+       --data-budget 500 --max-rooms 500 --stats 10
+```
+
+Caddy:
 
 ```
 qr.example.org {
@@ -98,40 +116,53 @@ qr.example.org {
 }
 ```
 
-```sh
-qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy
+nginx (inside the `server` block for the name, with its certificate):
+
+```
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
 ```
 
-With `--public-url` the server accepts connections only from pages of that
-address, so no other website can use it as its relay.
+What the options do:
 
-Each client address may hold 64 connections and open one new connection per
-second (60 at once after a pause); an IPv6 /64 counts as one address. Behind
-a proxy all clients would share the proxy's address and with it one limit.
-`--trust-proxy` takes the address from the last entry of `X-Forwarded-For`
-instead, which Caddy sets by itself. Use it only if every request passes the
-proxy (listen on `127.0.0.1`), because a client that reaches the server
-directly could send that header itself.
-
-**On the internet**, also bound what one client address can cost you:
-
-```sh
-qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy \
-       --data-budget 500 --max-rooms 500 --stats 10
-```
-
+- `--public-url` is the address in the QR code. The server then accepts
+  connections only from pages of that address, so no other website can use
+  it as its relay. Open the PC page under that address too; a page opened as
+  `http://localhost:8080` no longer connects.
+- `--trust-proxy` takes each client's address from the last entry of
+  `X-Forwarded-For`, which Caddy sets by itself. Without it all clients look
+  like the proxy and share one limit; the server warns about that at startup.
+  Use it only if every request passes the proxy (listen on `127.0.0.1`),
+  because a client that reaches the server directly could send that header
+  itself.
 - `--data-budget 500` lets each client address send 500 MiB at once and
   500 MiB more over every hour. Beyond that the server drops that address's
   frames until the budget has refilled; the pages send them again, so a
   transfer continues slowly instead of failing. A frame sent to several
-  phones counts once per phone.
-- `--max-rooms` bounds the memory: for every connected device up to 16 MiB
-  can wait in the server while that device is too slow to take it. Normal
-  use needs a small fraction of that.
+  phones counts once per phone. Without the option nothing is limited, which
+  is right in the LAN.
+- `--max-rooms 500` bounds the memory: for every connected device up to
+  16 MiB can wait in the server while that device is too slow to take it.
+  Normal use needs a small fraction of that. Further pairings are refused
+  while the server is full.
 - `--stats 10` prints a line every 10 minutes: rooms and connections right
   now, and for the interval the admitted and refused connections, the
   relayed volume and the frames dropped over the data budget. It contains no
-  addresses, IDs or contents.
+  addresses, IDs or contents. With systemd it lands in the journal
+  (`journalctl -u qrclip`).
+
+Always on, with or without these options: each client address may hold 64
+connections and open one new connection per second (60 at once after a
+pause). An IPv6 /64 counts as one address, and so do all people behind one
+shared address, such as an office or a mobile carrier.
+
+The server keeps nothing on disk and no pairing survives a restart; the
+pages reconnect by themselves and the PC sets its pairing up again.
 
 ## Build
 
@@ -147,3 +178,9 @@ make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TO
   Guest Wi-Fi often isolates devices from each other.
 - The phone shows as not connected: open the link again or scan once more.
 - `qrclip.local` does not work on the phone: choose an IP address instead.
+- With `--public-url` the PC page never connects: open it under that address,
+  not as `localhost` or by IP address.
+- A transfer through a server on the internet crawls: the data budget of your
+  address is used up. It continues by itself as the budget refills.
+- The page keeps reconnecting behind a proxy: start qrclip with
+  `--trust-proxy`, otherwise all users share the proxy's connection limit.

@@ -59,6 +59,7 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 
 - **No WebCrypto.** `crypto.subtle` is missing on plain `http://` LAN origins, and the server must work over HTTP in the LAN. That is why tweetnacl is used; `crypto.getRandomValues` does work without HTTPS. Similarly, `navigator.clipboard` exists only in secure contexts, so `copyText` falls back to `execCommand('copy')`.
 - **Strict CSP** (`script-src 'self'; style-src 'self'`): no inline scripts, inline styles or `style=` attributes, and no CDNs. Vendor libraries are copied into `web/vendor/`.
+- **Limits must not hurt the LAN.** The origin check and the data budget are on only when the operator asks for them (`--public-url`, `--data-budget`); the always-on limits per client network are sized so that a household behind one address never meets them. A refusal before the WebSocket upgrade is plain HTTP (403, 429), so the page only sees a failed connection and retries with backoff.
 - **New web files** must be registered in the `ASSETS` table in `src/assets.rs` (served under `/assets/<name>`). The HTML pages are served only via `/` (PC) and `/s` (phone).
 - **Received text** is rendered with `textContent` only, never as HTML.
 - **Hiding elements:** use the `hidden` attribute. CSS forces `[hidden] { display: none !important; }`.
