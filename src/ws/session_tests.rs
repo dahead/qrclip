@@ -9,6 +9,7 @@ use axum::routing::get;
 use super::*;
 use crate::admission::OriginPolicy;
 use crate::client::AddressSource;
+use crate::http_server::HttpServer;
 use crate::occupancy::RoomsPerNetwork;
 use crate::queue::{MemoryCeiling, QueueMemory};
 use crate::relay::RoomLimit;
@@ -37,13 +38,7 @@ async fn serve(rooms: RoomsPerNetwork, data_budget: DataBudget) -> SocketAddr {
         .await
         .expect("free port");
     let address = listener.local_addr().expect("bound");
-    tokio::spawn(async move {
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-    });
+    tokio::spawn(HttpServer::new(listener, app).run(std::future::pending()));
     address
 }
 

@@ -4,6 +4,7 @@ mod client;
 mod config;
 mod credential;
 mod desktop;
+mod http_server;
 mod info;
 mod instance;
 mod mdns;
@@ -27,6 +28,7 @@ use axum::routing::get;
 use admission::{Admission, OriginPolicy};
 use client::AddressSource;
 use config::{Config, ConfigError, LanAnnouncement};
+use http_server::HttpServer;
 use info::{InfoState, VERSION};
 use instance::Occupant;
 use mdns::Announcement;
@@ -126,18 +128,13 @@ async fn run(config: Config) -> std::io::Result<()> {
         .route("/ws/{room}", get(ws::handler).with_state(endpoint))
         .layer(middleware::from_fn(assets::security_headers));
 
-    let served = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await;
+    HttpServer::new(listener, app).run(shutdown_signal()).await;
     // Open connections may still hold the page state, so the announcement is
     // stopped through its own handle instead of waiting for them.
     if let Some(announcement) = announcement {
         announcement.stop();
     }
-    served
+    Ok(())
 }
 
 /// If the same version already runs on the port, just open its page, so a

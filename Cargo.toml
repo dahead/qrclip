@@ -8,6 +8,8 @@ license = "MIT"
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
 local-ip-address = "0.6"
 mdns-sd = { version = "0.22.1", default-features = false }
 serde = { version = "1", features = ["derive"] }

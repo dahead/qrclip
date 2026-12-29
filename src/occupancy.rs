@@ -48,6 +48,13 @@ impl Quota {
         Self::new(places.saturating_mul(FULL_NETWORKS_PER_SITE))
     }
 
+    fn within(&self, site: Option<&Self>) -> NestedQuota {
+        NestedQuota {
+            of_network: self.clone(),
+            of_site: site.cloned(),
+        }
+    }
+
     fn claim(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.free).try_acquire_owned().ok()
     }
@@ -107,10 +114,7 @@ impl Occupancy {
     /// `None` when this network, or the site it is in, holds as many
     /// connections as it may.
     pub fn connect(&self, site: Option<&Self>) -> Option<ConnectionClaim> {
-        let connections = NestedQuota {
-            of_network: self.connections.clone(),
-            of_site: site.map(|site| site.connections.clone()),
-        };
+        let connections = self.connections.within(site.map(|site| &site.connections));
         let places = connections.claim()?;
         Some(ConnectionClaim { _places: places })
     }
@@ -118,10 +122,7 @@ impl Occupancy {
     /// Lets a connection open rooms on the account of this network and of the
     /// site it is in.
     pub fn room_share(&self, site: Option<&Self>) -> RoomShare {
-        RoomShare(NestedQuota {
-            of_network: self.rooms.clone(),
-            of_site: site.map(|site| site.rooms.clone()),
-        })
+        RoomShare(self.rooms.within(site.map(|site| &site.rooms)))
     }
 
     pub fn connections(&self) -> usize {

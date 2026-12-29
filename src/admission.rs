@@ -198,11 +198,12 @@ struct Networks {
 }
 
 impl Networks {
-    fn open_connection(
+    /// What is known about a network, and what the site around it holds.
+    fn account(
         &mut self,
         network: ClientNetwork,
         now: Instant,
-    ) -> Result<Admitted, Refusal> {
+    ) -> (&mut Usage, Option<&Occupancy>) {
         if self.usage.len() >= self.sweep_at {
             self.usage.retain(|_, usage| !usage.is_idle(now));
             self.sites.retain(|_, site| !site.is_empty());
@@ -214,13 +215,20 @@ impl Networks {
                 .entry(site)
                 .or_insert_with(|| Occupancy::of_site(self.rooms_per_network))
         });
-        self.usage
-            .entry(network)
-            .or_insert_with(|| {
-                let memory = self.queue_memory.share();
-                Usage::new(self.rooms_per_network, self.data_budget, memory, now)
-            })
-            .open_connection(site, now)
+        let usage = self.usage.entry(network).or_insert_with(|| {
+            let memory = self.queue_memory.share();
+            Usage::new(self.rooms_per_network, self.data_budget, memory, now)
+        });
+        (usage, site)
+    }
+
+    fn open_connection(
+        &mut self,
+        network: ClientNetwork,
+        now: Instant,
+    ) -> Result<Admitted, Refusal> {
+        let (usage, site) = self.account(network, now);
+        usage.open_connection(site, now)
     }
 
     fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
