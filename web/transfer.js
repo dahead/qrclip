@@ -11,6 +11,25 @@ const RESEND_MS = 20000;
 /** Partly received messages at a time; the oldest is dropped. */
 const MAX_INCOMPLETE = 4;
 const SEEN_LIMIT = 200;
+const MS_PER_HOUR = 3600000;
+
+/**
+ * The pace a server grants a sender whose network used up its data budget:
+ * every frame sent has to be paid for by the refill before the next one is
+ * relayed.
+ */
+class RefillPace {
+  #bytesPerHour;
+
+  constructor(bytesPerHour) {
+    this.#bytesPerHour = bytesPerHour;
+  }
+
+  /** How long the refill takes to pay for a frame of this size. */
+  msToPayFor(bytes) {
+    return Math.ceil((bytes * MS_PER_HOUR) / this.#bytesPerHour);
+  }
+}
 
 /**
  * Keeps own messages until every target device reported them complete
@@ -28,11 +47,15 @@ export class Outbox {
   #send;
   #busy;
   #timer = null;
+  // While the server limits this sender: nothing goes out before #heldUntil,
+  // and every part sent moves that time on by what it costs at #pace.
+  #heldUntil = 0;
+  #pace = null;
 
   /**
-   * send(device, header, body) sends one part to one device and returns false
-   * while there is no connection; busy() tells whether data is still waiting
-   * in the socket buffer.
+   * send(device, header, body) sends one part to one device and returns the
+   * size of the frame the server counts, or 0 while there is no connection;
+   * busy() tells whether data is still waiting in the socket buffer.
    */
   constructor(send, busy) {
     this.#send = send;
@@ -118,6 +141,23 @@ export class Outbox {
     return delivery;
   }
 
+  /**
+   * The server drops this sender's frames for the next `ms` milliseconds,
+   * because its network used up its data budget, which refills at
+   * `bytesPerHour`. Sending stops until then and goes on part by part at
+   * that pace, so nothing is uploaded only to be dropped. Parts on their way
+   * count as lost; those that did arrive are acked during the wait.
+   */
+  holdOff(ms, bytesPerHour) {
+    if (!(ms >= 0) || !(bytesPerHour > 0)) return;
+    this.#heldUntil = Date.now() + ms;
+    this.#pace = new RefillPace(bytesPerHour);
+    for (const msg of this.#queue) {
+      for (const target of msg.targets?.values() ?? []) target.sent.clear();
+    }
+    this.pump();
+  }
+
   /** Also takes the message out of the queue once every target has it. */
   #delivery(msg) {
     const total = msg.targets.size;
@@ -127,6 +167,9 @@ export class Outbox {
   }
 
   pump() {
+    // The budget refills while nothing is sent, so the next message tries
+    // at full speed again.
+    if (this.#queue.length === 0) this.#pace = null;
     for (const device of this.#devices) {
       const open = this.#queue
         .map((msg) => ({ msg, target: msg.targets?.get(device) }))
@@ -141,12 +184,18 @@ export class Outbox {
           const header = { t: "part", id: msg.id, i, n: msg.parts.length, z: msg.z };
           if (i === 0 && msg.file) header.f = msg.file;
           if (i === 0 && msg.group) header.g = msg.group;
-          if (!this.#send(device, header, msg.parts[i])) {
+          if (Date.now() < this.#heldUntil) {
+            this.#arm(true);
+            return;
+          }
+          const sent = this.#send(device, header, msg.parts[i]);
+          if (sent === 0) {
             this.#arm(false);
             return;
           }
           target.sent.add(i);
           inFlight++;
+          if (this.#pace) this.#heldUntil = Date.now() + this.#pace.msToPayFor(sent);
         }
       }
     }
@@ -163,10 +212,16 @@ export class Outbox {
     return this.#queue.find((m) => m.id === id);
   }
 
-  /** Restarted on every progress, which postpones the resend. */
+  /**
+   * Restarted on every progress, which postpones the resend. While the
+   * server holds this sender off, it wakes the outbox when that ends instead.
+   */
   #arm(active) {
     clearTimeout(this.#timer);
-    this.#timer = active ? setTimeout(() => this.#onTimeout(), RESEND_MS) : null;
+    this.#timer = null;
+    if (!active) return;
+    const held = this.#heldUntil - Date.now();
+    this.#timer = held > 0 ? setTimeout(() => this.pump(), held) : setTimeout(() => this.#onTimeout(), RESEND_MS);
   }
 
   #onTimeout() {

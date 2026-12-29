@@ -279,12 +279,12 @@ export class Channel extends EventTarget {
   }
 
   #send(header, body, to) {
-    if (this.#ws?.readyState !== WebSocket.OPEN) return false;
+    if (this.#ws?.readyState !== WebSocket.OPEN) return 0;
     const frame = seal(this.#key, header, body);
     // Parts are sized so this never happens; guards against the server silently dropping it.
     if (frame.length > MAX_FRAME_CHARS) throw new RangeError("frame too large");
     this.#ws.send(`${to}:${frame}`);
-    return true;
+    return frame.length;
   }
 
   #handleServerEvent(raw) {
@@ -305,6 +305,7 @@ export class Channel extends EventTarget {
       this.#blocked = "knocking";
       this.#emitState(true);
     }
+    if (event.type === "holdoff") this.#outbox.holdOff(event.ms, event.per_hour);
     if (event.type === "knocks" && Array.isArray(event.devices)) this.#setKnocks(event.devices);
     if (event.type === "msg" && typeof event.from === "string") {
       this.#handlePayload(event.from, open(this.#key, event.data));
