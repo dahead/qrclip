@@ -15,6 +15,7 @@ const STALE_AFTER_HIDDEN_MS = 30000;
 // Server close codes.
 const CLOSE_REPLACED = 4001;
 const CLOSE_ROOM_FULL = 4002;
+const CLOSE_BUSY = 4003;
 const CLOSE_REMOVED = 4004;
 const CLOSE_ENDED = 4005;
 /** Close codes after which the server will not let this device back in. */
@@ -130,7 +131,6 @@ export class Channel extends EventTarget {
       // not part of the URL, because proxies write URLs to their logs.
       const host = this.#host ? { secret: this.#hostSecret, capacity: this.#capacity, knock: this.#knock } : undefined;
       ws.send(JSON.stringify({ type: "hello", proof: this.#proof, host }));
-      this.#retryMs = RETRY_MIN_MS;
       this.#emitState(true);
     };
     ws.onmessage = (event) => this.#handleServerEvent(event.data);
@@ -146,6 +146,10 @@ export class Channel extends EventTarget {
       const before = this.#blocked === "knocking" ? null : this.#blocked;
       this.#blocked = BLOCKED_BY_CODE.get(event.code) ?? before;
       this.#lost();
+      // The old room may hold the very place the new one is waiting for.
+      if (event.code === CLOSE_BUSY) this.#retireOldRoom();
+      // A seat can become free at any moment, and somebody is waiting for it.
+      if (event.code === CLOSE_ROOM_FULL) this.#retryMs = RETRY_MIN_MS;
       // No reconnect after "replaced", otherwise two tabs of one device evict
       // each other forever; this tab reconnects once it becomes visible again.
       // "full" keeps retrying, so the phone gets in once the PC makes room.
@@ -317,6 +321,9 @@ export class Channel extends EventTarget {
     } catch {
       return;
     }
+    // The server speaks only to clients it did not refuse. Refused ones wait
+    // longer each time, because every attempt counts against their address.
+    this.#retryMs = RETRY_MIN_MS;
     if (event.type === "peers") {
       const devices = Array.isArray(event.devices) ? event.devices : [];
       this.#retireOldRoom();
