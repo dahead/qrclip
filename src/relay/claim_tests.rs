@@ -4,6 +4,7 @@ use axum::extract::ws::Message;
 
 use super::tests::{OTHER, host, host_with, last_devices, new_relay, peer_queue, proof};
 use super::*;
+use crate::relay::room::MAX_CAPACITY;
 
 fn other_host() -> Role {
     host_with(MAX_CAPACITY, WhenFull::Refuse, OTHER)
