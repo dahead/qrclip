@@ -111,65 +111,98 @@ impl ToldHoldOff {
     }
 }
 
-/// What one network has left of its budget. Spending may overdraw it, since
-/// a frame's cost is known only after it was relayed; the network is then
-/// held off until the refill has paid the debt.
-pub struct Allowance {
-    budget: i128,
+/// An amount that is used up by spending and fills up again over an hour.
+/// Spending may overdraw it; the debt is then paid by the refill.
+struct HourlyPool {
+    size: i128,
     left: i128,
     refilled: Instant,
 }
 
-impl Allowance {
-    fn full(budget: Volume, now: Instant) -> Self {
-        let budget = i128::from(budget.as_bytes());
+impl HourlyPool {
+    fn full(size: Volume, now: Instant) -> Self {
+        let size = i128::from(size.as_bytes());
         Self {
-            budget,
-            left: budget,
+            size,
+            left: size,
             refilled: now,
         }
     }
 
+    fn size(&self) -> Volume {
+        Volume::bytes(u64::try_from(self.size).unwrap_or(u64::MAX))
+    }
+
     fn refill(&mut self, now: Instant) {
         let elapsed = now.saturating_duration_since(self.refilled);
-        let earned = nanos(elapsed).saturating_mul(self.budget) / nanos(HOUR);
-        if earned >= self.budget - self.left {
-            self.left = self.budget;
+        let earned = nanos(elapsed).saturating_mul(self.size) / nanos(HOUR);
+        if earned >= self.size - self.left {
+            self.left = self.size;
             self.refilled = now;
         } else {
             // Moves on only by the time the earned bytes took, so the
             // fraction of a byte that is not earned yet is kept.
-            let paid_for = earned.saturating_mul(nanos(HOUR)) / self.budget;
+            let paid_for = earned.saturating_mul(nanos(HOUR)) / self.size;
             self.left += earned;
             self.refilled += Duration::from_nanos(u64::try_from(paid_for).unwrap_or(u64::MAX));
         }
     }
 
-    pub fn spend(&mut self, volume: Volume, now: Instant) {
+    fn spend(&mut self, volume: Volume, now: Instant) {
         self.refill(now);
         self.left = self.left.saturating_sub(i128::from(volume.as_bytes()));
     }
 
-    /// Whether the network has to hold off until its debt is paid. It is
-    /// clear again once a whole byte is left.
-    pub fn standing(&mut self, now: Instant) -> Standing {
+    /// How long until a whole byte is left again. `None` while there is one.
+    fn overdrawn_for(&mut self, now: Instant) -> Option<Duration> {
         self.refill(now);
         if self.left > 0 {
-            return Standing::Clear;
+            return None;
         }
         let owed = 1 - self.left;
-        let earning = (owed.saturating_mul(nanos(HOUR)) + self.budget - 1) / self.budget;
+        let earning = (owed.saturating_mul(nanos(HOUR)) + self.size - 1) / self.size;
         let earned_since = nanos(now.saturating_duration_since(self.refilled));
         let wait = u64::try_from(earning - earned_since).unwrap_or(u64::MAX);
-        Standing::HeldOff(HoldOff {
-            clear_in: Duration::from_nanos(wait),
-            refill_per_hour: Volume::bytes(u64::try_from(self.budget).unwrap_or(u64::MAX)),
-        })
+        Some(Duration::from_nanos(wait))
+    }
+
+    fn is_full(&mut self, now: Instant) -> bool {
+        self.refill(now);
+        self.left == self.size
+    }
+}
+
+/// What one network has left of its budget. A frame's cost is known only
+/// after it was relayed, so it may overdraw the budget; the network is then
+/// held off until the refill has paid the debt.
+pub struct Allowance {
+    budget: HourlyPool,
+}
+
+impl Allowance {
+    fn full(budget: Volume, now: Instant) -> Self {
+        Self {
+            budget: HourlyPool::full(budget, now),
+        }
+    }
+
+    pub fn spend(&mut self, volume: Volume, now: Instant) {
+        self.budget.spend(volume, now);
+    }
+
+    /// Whether the network has to hold off until its debt is paid.
+    pub fn standing(&mut self, now: Instant) -> Standing {
+        match self.budget.overdrawn_for(now) {
+            None => Standing::Clear,
+            Some(clear_in) => Standing::HeldOff(HoldOff {
+                clear_in,
+                refill_per_hour: self.budget.size(),
+            }),
+        }
     }
 
     pub fn is_full(&mut self, now: Instant) -> bool {
-        self.refill(now);
-        self.left == self.budget
+        self.budget.is_full(now)
     }
 }
 
