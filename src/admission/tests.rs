@@ -2,6 +2,7 @@ use super::*;
 
 use axum::extract::ws::Message;
 
+use crate::occupancy::MAX_CONNECTIONS_PER_NETWORK;
 use crate::public_url::PublicUrl;
 use crate::queue::{MemoryCeiling, peer_queue};
 

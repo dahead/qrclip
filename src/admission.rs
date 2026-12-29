@@ -11,13 +11,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
+use crate::occupancy::{ConnectionClaim, Occupancy};
 use crate::public_url::WebOrigin;
 use crate::queue::{MemoryShare, QueueMemory};
 use crate::traffic::{Allowance, DataBudget, Standing, Volume};
 
-/// Generous for an office or a mobile carrier behind one address, yet far
-/// below what the whole server holds.
-const MAX_CONNECTIONS_PER_NETWORK: usize = 64;
 /// Below this size the bookkeeping is not worth sweeping.
 const MIN_SWEEP_SIZE: usize = 1024;
 
@@ -126,7 +124,7 @@ impl AttemptBudget {
 }
 
 struct Usage {
-    connections: usize,
+    occupancy: Occupancy,
     attempts: AttemptBudget,
     /// Absent when the operator set no data budget.
     allowance: Option<Allowance>,
@@ -137,37 +135,43 @@ struct Usage {
 impl Usage {
     fn new(data_budget: DataBudget, memory: MemoryShare, now: Instant) -> Self {
         Self {
-            connections: 0,
+            occupancy: Occupancy::new(),
             attempts: AttemptBudget::full(now),
             allowance: data_budget.allowance(now),
             memory,
         }
     }
 
-    fn open_connection(&mut self, now: Instant) -> Result<(), Refusal> {
+    fn open_connection(&mut self, now: Instant) -> Result<Admitted, Refusal> {
         if !self.attempts.take(now) {
             return Err(Refusal::TooManyAttempts);
         }
-        if self.connections >= MAX_CONNECTIONS_PER_NETWORK {
-            return Err(Refusal::TooManyConnections);
-        }
-        self.connections += 1;
-        Ok(())
-    }
-
-    fn close_connection(&mut self) {
-        self.connections = self.connections.saturating_sub(1);
+        let connection = self
+            .occupancy
+            .connect()
+            .ok_or(Refusal::TooManyConnections)?;
+        Ok(Admitted {
+            _connection: connection,
+            memory: self.memory.clone(),
+        })
     }
 
     /// Nothing would be lost by forgetting this network.
     fn is_idle(&mut self, now: Instant) -> bool {
-        self.connections == 0
+        self.occupancy.is_empty()
             && self.attempts.is_full(now)
             && self
                 .allowance
                 .as_mut()
                 .is_none_or(|allowance| allowance.is_full(now))
     }
+}
+
+/// What a new connection gets from its network.
+struct Admitted {
+    _connection: ConnectionClaim,
+    /// Shared with the network's other connections.
+    memory: MemoryShare,
 }
 
 struct Networks {
@@ -180,33 +184,23 @@ struct Networks {
 }
 
 impl Networks {
-    /// Returns the memory the new connection shares with the others of its
-    /// network.
     fn open_connection(
         &mut self,
         network: ClientNetwork,
         now: Instant,
-    ) -> Result<MemoryShare, Refusal> {
+    ) -> Result<Admitted, Refusal> {
         if self.usage.len() >= self.sweep_at {
             self.usage.retain(|_, usage| !usage.is_idle(now));
             self.sweep_at = (self.usage.len() * 2).max(MIN_SWEEP_SIZE);
         }
-        let usage = self
-            .usage
+        self.usage
             .entry(network)
-            .or_insert_with(|| Usage::new(self.data_budget, self.queue_memory.share(), now));
-        usage.open_connection(now)?;
-        Ok(usage.memory.clone())
+            .or_insert_with(|| Usage::new(self.data_budget, self.queue_memory.share(), now))
+            .open_connection(now)
     }
 
     fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
         self.usage.get_mut(&network)?.allowance.as_mut()
-    }
-
-    fn close_connection(&mut self, network: ClientNetwork) {
-        if let Some(usage) = self.usage.get_mut(&network) {
-            usage.close_connection();
-        }
     }
 }
 
@@ -243,7 +237,11 @@ impl Admission {
 
     pub fn connection_count(&self) -> usize {
         let networks = self.networks();
-        networks.usage.values().map(|usage| usage.connections).sum()
+        networks
+            .usage
+            .values()
+            .map(|usage| usage.occupancy.connections())
+            .sum()
     }
 
     pub fn admit(
@@ -263,11 +261,11 @@ impl Admission {
         network: ClientNetwork,
         now: Instant,
     ) -> Result<Permit, Refusal> {
-        let memory = self.networks().open_connection(network, now)?;
+        let admitted = self.networks().open_connection(network, now)?;
         Ok(Permit {
             admission: Arc::clone(self),
             network,
-            memory,
+            admitted,
         })
     }
 }
@@ -277,13 +275,13 @@ impl Admission {
 pub struct Permit {
     admission: Arc<Admission>,
     network: ClientNetwork,
-    memory: MemoryShare,
+    admitted: Admitted,
 }
 
 impl Permit {
     /// Where the frames waiting for this connection find their memory.
     pub fn memory_share(&self) -> MemoryShare {
-        self.memory.clone()
+        self.admitted.memory.clone()
     }
 
     /// Charges this connection's network for what just arrived and says
@@ -307,12 +305,6 @@ impl Permit {
         if let Some(allowance) = self.admission.networks().allowance(self.network) {
             allowance.spend(volume, now);
         }
-    }
-}
-
-impl Drop for Permit {
-    fn drop(&mut self) {
-        self.admission.networks().close_connection(self.network);
     }
 }
 

@@ -7,6 +7,7 @@ mod desktop;
 mod info;
 mod instance;
 mod mdns;
+mod occupancy;
 mod public_url;
 mod queue;
 mod relay;
