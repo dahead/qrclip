@@ -22,6 +22,9 @@ pub enum CloseReason {
     Removed,
     /// The host ended the pairing for everyone.
     Ended,
+    /// The client did not show what the room asks for. It may try again:
+    /// the room may be gone and open to the pairing's devices by then.
+    Refused,
 }
 
 impl CloseReason {
@@ -32,6 +35,7 @@ impl CloseReason {
             Self::Busy => 4003,
             Self::Removed => 4004,
             Self::Ended => 4005,
+            Self::Refused => 4006,
         }
     }
 
@@ -42,6 +46,7 @@ impl CloseReason {
             Self::Busy => "server busy",
             Self::Removed => "removed",
             Self::Ended => "ended",
+            Self::Refused => "refused",
         }
     }
 
@@ -59,6 +64,7 @@ impl From<JoinError> for CloseReason {
             JoinError::TooManyRooms => Self::Busy,
             JoinError::RoomFull => Self::RoomFull,
             JoinError::Removed => Self::Removed,
+            JoinError::NotPaired | JoinError::NotTheHost => Self::Refused,
         }
     }
 }

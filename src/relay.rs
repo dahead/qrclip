@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::extract::ws::Message;
 
+use crate::credential::{HostSecret, PairingProof};
 use crate::queue::{PeerSender, QueueMemory};
 
 mod event;
@@ -50,6 +51,11 @@ pub enum JoinError {
     TooManyRooms,
     RoomFull,
     Removed,
+    /// The session ID is right, but not the proof of holding its key.
+    NotPaired,
+    /// Came as the host, or under the host's device ID, without the secret
+    /// of the host that claimed the room.
+    NotTheHost,
 }
 
 struct Peer {
@@ -78,7 +84,21 @@ pub enum WhenFull {
     Knock,
 }
 
+/// The host a room belongs to. Every device of a pairing holds the same key,
+/// so without this any of them could come back as the host, read what the
+/// others send and end the pairing.
+struct HostClaim {
+    secret: HostSecret,
+    /// Announced to the devices as the host's ID, so none of them may use it.
+    device: String,
+}
+
 struct Room {
+    /// Set by whoever opens the room; everyone after has to show the same.
+    proof: PairingProof,
+    /// Made by the first host to arrive and kept while the room exists, also
+    /// while that host is away.
+    host_claim: Option<HostClaim>,
     peers: HashMap<PeerId, Peer>,
     knockers: HashMap<PeerId, Knocker>,
     when_full: WhenFull,
@@ -91,14 +111,50 @@ struct Room {
 }
 
 impl Room {
-    fn new() -> Self {
+    fn new(proof: PairingProof) -> Self {
         Self {
+            proof,
+            host_claim: None,
             peers: HashMap::new(),
             knockers: HashMap::new(),
             when_full: WhenFull::default(),
             capacity: DEFAULT_CAPACITY,
             removed: HashSet::new(),
         }
+    }
+
+    /// The first host claims the room; after that only its secret makes a
+    /// connection the host.
+    fn seat_host(&mut self, device: &str, secret: &HostSecret) -> Result<(), JoinError> {
+        match &mut self.host_claim {
+            Some(claim) if claim.secret.matches(secret) => device.clone_into(&mut claim.device),
+            Some(_) => return Err(JoinError::NotTheHost),
+            None => {
+                self.host_claim = Some(HostClaim {
+                    secret: secret.clone(),
+                    device: device.to_owned(),
+                });
+            }
+        }
+        // The host's earlier connection, and a device that took the host's ID
+        // before the host first arrived.
+        self.peers
+            .retain(|_, peer| !peer.host && peer.device != device);
+        Ok(())
+    }
+
+    /// A connection replaces only the device's own earlier one, never the
+    /// host's: the host's device ID is known to every device.
+    fn seat_guest(&mut self, device: &str) -> Result<(), JoinError> {
+        if self
+            .host_claim
+            .as_ref()
+            .is_some_and(|claim| claim.device == device)
+        {
+            return Err(JoinError::NotTheHost);
+        }
+        self.peers.retain(|_, peer| peer.device != device);
+        Ok(())
     }
 
     fn is_host(&self, id: PeerId) -> bool {
@@ -150,11 +206,12 @@ impl Room {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Role {
     Host {
         capacity: usize,
         when_full: WhenFull,
+        secret: HostSecret,
     },
     Guest,
 }
@@ -201,6 +258,7 @@ impl Relay {
         &self,
         room: &str,
         device: &str,
+        proof: &PairingProof,
         role: Role,
         sender: PeerSender,
     ) -> Result<PeerId, JoinError> {
@@ -212,11 +270,17 @@ impl Relay {
             let mut rooms = self.rooms();
             let room_count = rooms.len();
             let entry = match rooms.get_mut(room) {
-                Some(entry) => entry,
+                Some(entry) if entry.proof.matches(proof) => entry,
+                Some(_) => return Err(JoinError::NotPaired),
                 None if room_count >= self.room_limit.0 => return Err(JoinError::TooManyRooms),
-                None => rooms.entry(room.to_owned()).or_insert_with(Room::new),
+                None => rooms
+                    .entry(room.to_owned())
+                    .or_insert_with(|| Room::new(proof.clone())),
             };
-            entry.peers.retain(|_, peer| peer.device != device);
+            match &role {
+                Role::Host { secret, .. } => entry.seat_host(device, secret)?,
+                Role::Guest => entry.seat_guest(device)?,
+            }
             let knocked_before = !entry
                 .take_knockers(|knocker| knocker.device == device)
                 .is_empty();
@@ -224,11 +288,8 @@ impl Relay {
                 Role::Host {
                     capacity,
                     when_full,
+                    ..
                 } => {
-                    // A second host would be another PC using the same code.
-                    if entry.host().is_some() {
-                        return Err(JoinError::RoomFull);
-                    }
                     entry.capacity = clamp_capacity(capacity);
                     turned_away = entry.set_when_full(when_full);
                     seated = true;
@@ -530,3 +591,6 @@ impl Relay {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod claim_tests;

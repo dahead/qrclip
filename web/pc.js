@@ -2,7 +2,7 @@
 
 import { Channel } from "./channel.js";
 import { confirmInPlace } from "./confirm.js";
-import { deviceIdFrom, formatPairing, newPairing, parsePairing } from "./crypto.js";
+import { deviceIdFrom, formatPairing, hostSecretFrom, newPairing, parsePairing } from "./crypto.js";
 import { QR_ICON_PATH, UNLINK_PATH, el, showIcons, showText } from "./history.js";
 import { initI18n, t } from "./i18n.js";
 import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
@@ -11,6 +11,8 @@ import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, att
 // so no key is left behind on shared PCs.
 const STORAGE_KEY = "qrclip.pairing";
 const DEVICE_KEY = "qrclip.device";
+// sessionStorage like the pairing: a reloaded tab stays the host of its rooms.
+const HOST_SECRET_KEY = "qrclip.hostSecret";
 // localStorage: the network choice is no secret and should outlive the tab,
 // so on a PC with a VPN it only has to be corrected once.
 const ADDRESS_KEY = "qrclip.address";
@@ -394,7 +396,7 @@ async function main() {
   const size = new GroupSize();
   const removed = loadRemoved();
   const channel = new Channel(pairing, deviceIdFrom(sessionStorage, DEVICE_KEY), {
-    host: true,
+    hostSecret: hostSecretFrom(sessionStorage, HOST_SECRET_KEY),
     capacity: size.value,
     knock: knockingEnabled(),
     removed,

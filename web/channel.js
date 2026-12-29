@@ -2,7 +2,7 @@
 // Reconnects on its own, because phones drop connections when the screen locks.
 
 import { decodeBytes, encodeFile, encodeText, fileBlob, splitParts } from "./codec.js";
-import { formatPairing, keyBytesOf, open, parsePairing, randomId, seal } from "./crypto.js";
+import { formatPairing, keyBytesOf, open, pairingProofOf, parsePairing, randomId, seal } from "./crypto.js";
 import { Inbox, Outbox } from "./transfer.js";
 
 // Must stay below the server's message limit (1 MiB).
@@ -65,10 +65,12 @@ export class Channel extends EventTarget {
   #pairing;
   #deviceId;
   #host;
+  #hostSecret;
   #capacity;
   #knock;
   #removed;
   #key;
+  #proof;
   #ws = null;
   #retryMs = RETRY_MIN_MS;
   #retryTimer = null;
@@ -92,18 +94,22 @@ export class Channel extends EventTarget {
   );
 
   /**
+   * hostSecret: makes this the host; the server lets nobody else be the host
+   *   of a room this secret claimed. null for a device that joins.
    * knock: the host is asked about devices that find the pairing full.
    * removed: device IDs the host removed earlier in this pairing.
    */
-  constructor(pairing, deviceId, { host = false, capacity = 2, knock = false, removed = [] } = {}) {
+  constructor(pairing, deviceId, { hostSecret = null, capacity = 2, knock = false, removed = [] } = {}) {
     super();
     this.#pairing = pairing;
     this.#deviceId = deviceId;
-    this.#host = host;
+    this.#host = hostSecret !== null;
+    this.#hostSecret = hostSecret;
     this.#capacity = capacity;
     this.#knock = knock;
     this.#removed = new Set(removed);
     this.#key = keyBytesOf(pairing);
+    this.#proof = pairingProofOf(pairing);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         this.#hiddenAt = Date.now();
@@ -117,10 +123,13 @@ export class Channel extends EventTarget {
   connect() {
     this.#closed = false;
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-    const role = this.#host ? `&h=1&c=${this.#capacity}${this.#knock ? "&k=1" : ""}` : "";
-    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}${role}`);
+    const ws = new WebSocket(`${scheme}//${location.host}/ws/${this.#pairing.sid}?d=${this.#deviceId}`);
     this.#ws = ws;
     ws.onopen = () => {
+      // The server lets nobody into a room before this. It is a frame and
+      // not part of the URL, because proxies write URLs to their logs.
+      const host = this.#host ? { secret: this.#hostSecret, capacity: this.#capacity, knock: this.#knock } : undefined;
+      ws.send(JSON.stringify({ type: "hello", proof: this.#proof, host }));
       this.#retryMs = RETRY_MIN_MS;
       this.#emitState(true);
     };
@@ -157,7 +166,7 @@ export class Channel extends EventTarget {
   /** Host only: how many devices (including the host) may join the pairing. */
   setCapacity(capacity) {
     this.#capacity = capacity;
-    // While offline, the URL of the next connection carries the value.
+    // While offline, the next connection's hello carries the value.
     this.#sendControl({ type: "capacity", n: capacity });
   }
 
@@ -391,6 +400,7 @@ export class Channel extends EventTarget {
   #adopt(pairing, expected) {
     this.#pairing = pairing;
     this.#key = keyBytesOf(pairing);
+    this.#proof = pairingProofOf(pairing);
     this.#successor = null;
     this.#blocked = null;
     clearTimeout(this.#retryTimer);

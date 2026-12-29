@@ -2,6 +2,7 @@ mod admission;
 mod assets;
 mod client;
 mod config;
+mod credential;
 mod desktop;
 mod info;
 mod instance;

@@ -9,10 +9,12 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 
 use crate::admission::{Admission, Permit};
+use crate::credential::{HostSecret, PairingProof};
 use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 use crate::stats::Counters;
@@ -27,6 +29,9 @@ const PING_INTERVAL: Duration = Duration::from_secs(25);
 /// locked phone. The peer count then drops and the other side holds texts back
 /// instead of sending them into a dead connection.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+/// A page introduces itself as soon as the connection stands; whoever stays
+/// silent only holds a connection open.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Session and device IDs: 16 random bytes each, base64url without padding.
 const ID_LEN: usize = 22;
 
@@ -34,16 +39,6 @@ const ID_LEN: usize = 22;
 pub struct ConnectParams {
     /// Device ID
     d: String,
-    /// `h=1` when the PC showing the QR code (the host) connects.
-    #[serde(default)]
-    h: Option<u8>,
-    /// The host's group size, including itself.
-    #[serde(default)]
-    c: Option<usize>,
-    /// `k=1` when the host wants to be asked about devices that find the
-    /// pairing full.
-    #[serde(default)]
-    k: Option<u8>,
 }
 
 fn when_full(knock: bool) -> WhenFull {
@@ -54,15 +49,69 @@ fn when_full(knock: bool) -> WhenFull {
     }
 }
 
-impl ConnectParams {
-    fn role(&self) -> Role {
-        match self.h {
-            Some(1) => Role::Host {
-                capacity: self.c.unwrap_or(DEFAULT_CAPACITY),
-                when_full: when_full(self.k == Some(1)),
+fn default_capacity() -> usize {
+    DEFAULT_CAPACITY
+}
+
+#[derive(Deserialize)]
+struct HostHello {
+    secret: HostSecret,
+    /// The host's group size, including itself.
+    #[serde(default = "default_capacity")]
+    capacity: usize,
+    /// Whether the host wants to be asked about devices that find the
+    /// pairing full.
+    #[serde(default)]
+    knock: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Opening {
+    Hello {
+        proof: PairingProof,
+        /// Present when the PC showing the QR code (the host) connects.
+        #[serde(default)]
+        host: Option<HostHello>,
+    },
+}
+
+/// What a connection shows before it gets into a room. It travels in the
+/// first frame instead of the URL, because proxies write URLs to their logs.
+struct Introduction {
+    proof: PairingProof,
+    role: Role,
+}
+
+impl Introduction {
+    fn parse(text: &str) -> Option<Self> {
+        let Opening::Hello { proof, host } = serde_json::from_str(text).ok()?;
+        let role = match host {
+            Some(host) => Role::Host {
+                capacity: host.capacity,
+                when_full: when_full(host.knock),
+                secret: host.secret,
             },
-            _ => Role::Guest,
-        }
+            None => Role::Guest,
+        };
+        Some(Self { proof, role })
+    }
+
+    /// The connection's first text frame, if it comes in time and is one.
+    async fn read(stream: &mut SplitStream<WebSocket>) -> Option<Self> {
+        let first_text = async {
+            loop {
+                match stream.next().await?.ok()? {
+                    Message::Text(text) => return Some(text),
+                    Message::Ping(_) | Message::Pong(_) => {}
+                    _ => return None,
+                }
+            }
+        };
+        let text = tokio::time::timeout(HELLO_TIMEOUT, first_text)
+            .await
+            .ok()??;
+        Self::parse(&text)
     }
 }
 
@@ -137,9 +186,8 @@ pub async fn handler(
     if !is_valid_id(&params.d) {
         return (StatusCode::BAD_REQUEST, "invalid device ID").into_response();
     }
-    let role = params.role();
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| run_session(socket, room, params.d, role, endpoint, permit))
+        .on_upgrade(move |socket| run_session(socket, room, params.d, endpoint, permit))
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -161,7 +209,6 @@ async fn run_session(
     socket: WebSocket,
     room: String,
     device: String,
-    role: Role,
     endpoint: Endpoint,
     permit: Permit,
 ) {
@@ -169,9 +216,13 @@ async fn run_session(
         relay, counters, ..
     } = endpoint;
     let (mut sink, mut stream) = socket.split();
+    let Some(Introduction { proof, role }) = Introduction::read(&mut stream).await else {
+        let _ = sink.send(CloseReason::Refused.to_message()).await;
+        return;
+    };
     let (tx, mut rx) = peer_queue();
 
-    let peer = match relay.join(&room, &device, role, tx) {
+    let peer = match relay.join(&room, &device, &proof, role, tx) {
         Ok(peer) => peer,
         Err(err) => {
             let _ = sink.send(CloseReason::from(err).to_message()).await;
@@ -252,6 +303,33 @@ mod tests {
         assert!(is_valid_payload("aGFsbG8+/w=="));
         assert!(!is_valid_payload(""));
         assert!(!is_valid_payload(r#"{"x":1}"#));
+    }
+
+    #[test]
+    fn reads_introductions() {
+        let token = "A".repeat(43);
+        let guest = Introduction::parse(&format!(r#"{{"type":"hello","proof":"{token}"}}"#));
+        assert!(matches!(guest.map(|hello| hello.role), Some(Role::Guest)));
+        let host = Introduction::parse(&format!(
+            r#"{{"type":"hello","proof":"{token}","host":{{"secret":"{token}","capacity":3,"knock":true}}}}"#
+        ));
+        assert!(matches!(
+            host.map(|hello| hello.role),
+            Some(Role::Host {
+                capacity: 3,
+                when_full: WhenFull::Knock,
+                ..
+            })
+        ));
+        for refused in [
+            r#"{"type":"hello"}"#.to_owned(),
+            r#"{"type":"hello","proof":"short"}"#.to_owned(),
+            format!(r#"{{"type":"hello","proof":"{token}","host":{{}}}}"#),
+            format!(r#"{{"type":"end","proof":"{token}"}}"#),
+            "aGk=".to_owned(),
+        ] {
+            assert!(Introduction::parse(&refused).is_none(), "{refused}");
+        }
     }
 
     #[test]

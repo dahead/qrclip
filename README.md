@@ -58,6 +58,10 @@ Details:
 - End-to-end encrypted in the browser (NaCl secretbox).
 - The key is only in the QR code. The server relays ciphertext and stores
   nothing.
+- Only the host is the host: it claims its pairing with a secret of its own,
+  so a device that joined cannot take its place, read what the other devices
+  send or end the pairing. The address of a pairing without its key (as a
+  proxy's log would show it) lets nobody in.
 - The server also delivers the page, and with it the code that handles the
   key. Run it yourself or use one whose operator you trust. Over plain HTTP,
   anyone in the same network could tamper with the page as well; HTTPS

@@ -114,6 +114,32 @@ export function open(keyBytes, data) {
   }
 }
 
+const PROOF_BYTES = 32;
+// Names the purpose, so the hash is of no use anywhere else.
+const PROOF_CONTEXT = new TextEncoder().encode("qrclip pairing proof v1");
+
+/**
+ * Shows the server that this device holds the pairing key without telling it
+ * the key: a one-way hash of it. The server lets only those into a room who
+ * show the same proof as whoever opened it, so the session ID alone (which
+ * is in the URL and may end up in a proxy's log) opens nothing.
+ */
+export function pairingProofOf(pairing) {
+  const key = keyBytesOf(pairing);
+  const input = new Uint8Array(PROOF_CONTEXT.length + key.length);
+  input.set(PROOF_CONTEXT);
+  input.set(key, PROOF_CONTEXT.length);
+  return toBase64Url(nacl.hash(input).subarray(0, PROOF_BYTES));
+}
+
+function storedRandom(storage, storageKey, bytes) {
+  const stored = storage.getItem(storageKey);
+  if (fromBase64Url(stored || "")?.length === bytes) return stored;
+  const fresh = toBase64Url(nacl.randomBytes(bytes));
+  storage.setItem(storageKey, fresh);
+  return fresh;
+}
+
 const DEVICE_ID_BYTES = 16;
 
 /**
@@ -121,11 +147,18 @@ const DEVICE_ID_BYTES = 16;
  * and replace its old connection instead of refusing it as another device.
  */
 export function deviceIdFrom(storage, storageKey) {
-  const stored = storage.getItem(storageKey);
-  if (fromBase64Url(stored || "")?.length === DEVICE_ID_BYTES) return stored;
-  const id = toBase64Url(nacl.randomBytes(DEVICE_ID_BYTES));
-  storage.setItem(storageKey, id);
-  return id;
+  return storedRandom(storage, storageKey, DEVICE_ID_BYTES);
+}
+
+const HOST_SECRET_BYTES = 32;
+
+/**
+ * Stored or new secret of a host. All devices of a pairing hold the same key
+ * and know the host's device ID, so this value, which never leaves the host
+ * except towards the server, is what keeps them from coming back as the host.
+ */
+export function hostSecretFrom(storage, storageKey) {
+  return storedRandom(storage, storageKey, HOST_SECRET_BYTES);
 }
 
 /** Message ID for acknowledgements and duplicate detection. */
