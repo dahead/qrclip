@@ -2,7 +2,7 @@ use super::*;
 
 use axum::extract::ws::Message;
 
-use crate::occupancy::MAX_CONNECTIONS_PER_NETWORK;
+use crate::occupancy::{FULL_NETWORKS_PER_SITE, MAX_CONNECTIONS_PER_NETWORK};
 use crate::public_url::PublicUrl;
 use crate::queue::{MemoryCeiling, peer_queue};
 use crate::relay::RoomLimit;
@@ -54,6 +54,31 @@ fn caps_connections_per_network() {
 
     drop(permits);
     assert!(admission.admit_network(a, at_cap).is_ok());
+}
+
+#[test]
+fn caps_connections_per_ipv6_site() {
+    let admission = admission();
+    let now = Instant::now();
+    let in_site = |i: usize| network(&format!("2001:db8:1:{i:x}::1"));
+    let most = MAX_CONNECTIONS_PER_NETWORK * FULL_NETWORKS_PER_SITE;
+    // Every connection from another network, so that only the site is full.
+    let permits: Vec<Permit> = (0..most)
+        .map(|i| {
+            admission
+                .admit_network(in_site(i), now)
+                .expect("below the cap")
+        })
+        .collect();
+    assert_eq!(
+        admission.admit_network(in_site(0), now).err(),
+        Some(Refusal::TooManyConnections)
+    );
+    let neighbor = network("2001:db8:1:100::1");
+    assert!(admission.admit_network(neighbor, now).is_ok());
+
+    drop(permits);
+    assert!(admission.admit_network(in_site(0), now).is_ok());
 }
 
 #[test]
@@ -109,6 +134,23 @@ fn forgets_idle_networks() {
     let later = now + AttemptBudget::REFILL_EVERY * 2;
     drop(admission.admit_network(network("192.0.2.2"), later));
     assert_eq!(admission.networks().usage.len(), 2);
+    drop(held);
+}
+
+#[test]
+fn forgets_idle_sites_with_their_networks() {
+    let admission = admission();
+    let now = Instant::now();
+    let held = admission.admit_network(network("2001:db8:1::1"), now);
+    for i in 1..MIN_SWEEP_SIZE {
+        let visitor = network(&format!("2001:db8:{:x}::1", i + 1));
+        drop(admission.admit_network(visitor, now));
+    }
+    assert_eq!(admission.networks().sites.len(), MIN_SWEEP_SIZE);
+
+    let later = now + AttemptBudget::REFILL_EVERY * 2;
+    drop(admission.admit_network(network("192.0.2.2"), later));
+    assert_eq!(admission.networks().sites.len(), 1);
     drop(held);
 }
 

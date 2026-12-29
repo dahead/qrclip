@@ -1,5 +1,6 @@
-//! What a client network holds at the same time. Everything held is a claim
-//! that frees its place when it is dropped, however that comes about.
+//! What a client network, and the site around it, hold at the same time.
+//! Everything held is a claim that frees its places when it is dropped,
+//! however that comes about.
 
 use std::sync::Arc;
 
@@ -8,6 +9,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// Generous for an office or a mobile carrier behind one address, yet far
 /// below what the whole server holds.
 pub const MAX_CONNECTIONS_PER_NETWORK: usize = 64;
+/// A site holds as much as this many of its networks. More than one, because
+/// the phones of a mobile carrier are networks of their own.
+pub const FULL_NETWORKS_PER_SITE: usize = 4;
 
 /// How many rooms the devices of one client network may hold open together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +43,11 @@ impl Quota {
         }
     }
 
+    /// The same for a whole site.
+    fn of_site(places: usize) -> Self {
+        Self::new(places.saturating_mul(FULL_NETWORKS_PER_SITE))
+    }
+
     fn claim(&self) -> Option<OwnedSemaphorePermit> {
         Arc::clone(&self.free).try_acquire_owned().ok()
     }
@@ -48,30 +57,71 @@ impl Quota {
     }
 }
 
+/// The quota of a network and that of its site, if it is in one. Whatever is
+/// claimed needs a place in both.
+#[derive(Clone)]
+struct NestedQuota {
+    of_network: Quota,
+    of_site: Option<Quota>,
+}
+
+impl NestedQuota {
+    fn claim(&self) -> Option<Places> {
+        let of_network = self.of_network.claim()?;
+        let of_site = match &self.of_site {
+            Some(site) => Some(site.claim()?),
+            None => None,
+        };
+        Some(Places {
+            _of_network: of_network,
+            _of_site: of_site,
+        })
+    }
+}
+
+struct Places {
+    _of_network: OwnedSemaphorePermit,
+    _of_site: Option<OwnedSemaphorePermit>,
+}
+
 pub struct Occupancy {
     connections: Quota,
     rooms: Quota,
 }
 
 impl Occupancy {
-    pub fn new(rooms: RoomsPerNetwork) -> Self {
+    pub fn of_network(rooms: RoomsPerNetwork) -> Self {
         Self {
             connections: Quota::new(MAX_CONNECTIONS_PER_NETWORK),
             rooms: Quota::new(rooms.0),
         }
     }
 
-    /// `None` when the network holds as many connections as it may.
-    pub fn connect(&self) -> Option<ConnectionClaim> {
-        let place = self.connections.claim()?;
-        Some(ConnectionClaim { _place: place })
+    pub fn of_site(rooms: RoomsPerNetwork) -> Self {
+        Self {
+            connections: Quota::of_site(MAX_CONNECTIONS_PER_NETWORK),
+            rooms: Quota::of_site(rooms.0),
+        }
     }
 
-    /// Lets a connection open rooms on this network's account.
-    pub fn room_share(&self) -> RoomShare {
-        RoomShare {
+    /// `None` when this network, or the site it is in, holds as many
+    /// connections as it may.
+    pub fn connect(&self, site: Option<&Self>) -> Option<ConnectionClaim> {
+        let connections = NestedQuota {
+            of_network: self.connections.clone(),
+            of_site: site.map(|site| site.connections.clone()),
+        };
+        let places = connections.claim()?;
+        Some(ConnectionClaim { _places: places })
+    }
+
+    /// Lets a connection open rooms on the account of this network and of the
+    /// site it is in.
+    pub fn room_share(&self, site: Option<&Self>) -> RoomShare {
+        RoomShare(NestedQuota {
             of_network: self.rooms.clone(),
-        }
+            of_site: site.map(|site| site.rooms.clone()),
+        })
     }
 
     pub fn connections(&self) -> usize {
@@ -86,20 +136,18 @@ impl Occupancy {
 
 /// One open connection.
 pub struct ConnectionClaim {
-    _place: OwnedSemaphorePermit,
+    _places: Places,
 }
 
 /// The rooms one client network may open.
 #[derive(Clone)]
-pub struct RoomShare {
-    of_network: Quota,
-}
+pub struct RoomShare(NestedQuota);
 
 impl RoomShare {
-    /// `None` when the network holds as many rooms open as it may.
+    /// `None` when the network or its site holds as many rooms open as it may.
     pub fn open(&self) -> Option<RoomClaim> {
-        let place = self.of_network.claim()?;
-        Some(RoomClaim { _place: place })
+        let places = self.0.claim()?;
+        Some(RoomClaim { _places: places })
     }
 }
 
@@ -107,5 +155,5 @@ impl RoomShare {
 /// gone: otherwise somebody could open rooms from one network after the other
 /// and keep them all from a single one.
 pub struct RoomClaim {
-    _place: OwnedSemaphorePermit,
+    _places: Places,
 }

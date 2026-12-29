@@ -195,7 +195,9 @@ What the options do:
 Always on, with or without these options: each client address may hold 64
 connections and open one new connection per second (60 at once after a
 pause). An IPv6 /64 counts as one address, and so do all people behind one
-shared address, such as an office or a mobile carrier.
+shared address, such as an office or a mobile carrier. The /56 around an
+IPv6 /64, which often belongs to one customer, may hold four times the
+connections and pairings of one address, because it contains 256 of them.
 
 The server keeps nothing on disk and no pairing survives a restart; the
 pages reconnect by themselves and the host sets its pairing up again.

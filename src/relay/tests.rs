@@ -11,7 +11,7 @@ pub(super) fn new_relay() -> Arc<Relay> {
 
 /// For everyone the limit per network is not about.
 pub(super) fn plenty_of_rooms() -> RoomShare {
-    Occupancy::new(RoomLimit::default().per_network()).room_share()
+    Occupancy::of_network(RoomLimit::default().per_network()).room_share(None)
 }
 
 /// A queue that never runs out of memory.

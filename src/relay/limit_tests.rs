@@ -2,15 +2,15 @@
 
 use super::tests::{OTHER, host, last_devices, new_relay, peer_queue, plenty_of_rooms, proof};
 use super::*;
-use crate::occupancy::Occupancy;
+use crate::occupancy::{FULL_NETWORKS_PER_SITE, Occupancy};
 
 fn network_with(rooms: usize) -> Occupancy {
-    Occupancy::new(RoomsPerNetwork::new(rooms).expect("a valid limit"))
+    Occupancy::of_network(RoomsPerNetwork::new(rooms).expect("a valid limit"))
 }
 
 fn open(relay: &Relay, room: &str, network: &Occupancy) -> Result<PeerId, JoinError> {
     let (tx, _rx) = peer_queue();
-    relay.join(room, "pc", &proof(), host(), tx, &network.room_share())
+    relay.join(room, "pc", &proof(), host(), tx, &network.room_share(None))
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn joining_a_room_costs_nothing() {
     open(&relay, "a", &network).expect("first room");
     open(&relay, "b", &network).expect("second room");
     let (tx, mut rx) = peer_queue();
-    let share = network.room_share();
+    let share = network.room_share(None);
     relay
         .join("a", "phone", &proof(), Role::Guest, tx, &share)
         .expect("joins");
@@ -87,7 +87,7 @@ fn a_refused_connection_takes_no_place() {
     open(&relay, "a", &network_with(2)).expect("a room");
     let stranger = PairingProof::parse(OTHER).expect("valid proof");
     let (tx, _rx) = peer_queue();
-    let share = network.room_share();
+    let share = network.room_share(None);
     assert_eq!(
         relay.join("a", "x", &stranger, Role::Guest, tx, &share),
         Err(JoinError::NotPaired)
@@ -102,4 +102,30 @@ fn a_full_server_opens_no_room_for_anyone() {
     let network = network_with(2);
     assert_eq!(open(&relay, "b", &network), Err(JoinError::TooManyRooms));
     assert!(network.is_empty());
+}
+
+#[test]
+fn the_networks_of_a_site_share_a_higher_limit() {
+    let relay = new_relay();
+    let rooms = RoomsPerNetwork::MIN;
+    let site = Occupancy::of_site(rooms);
+    let network = || Occupancy::of_network(rooms).room_share(Some(&site));
+    let open = |room: &str, share: &RoomShare| {
+        let (tx, _rx) = peer_queue();
+        relay.join(room, "pc", &proof(), host(), tx, share)
+    };
+    let refused = Err(JoinError::TooManyRoomsOfNetwork);
+
+    let mut opened = Vec::new();
+    for i in 0..FULL_NETWORKS_PER_SITE {
+        let share = network();
+        opened.push(open(&format!("{i} first"), &share).expect("a room"));
+        open(&format!("{i} second"), &share).expect("a room");
+        assert_eq!(open(&format!("{i} third"), &share), refused);
+    }
+    let one_more = network();
+    assert_eq!(open("one more", &one_more), refused);
+
+    relay.leave("0 first", opened[0]);
+    open("one more", &one_more).expect("the place that became free");
 }

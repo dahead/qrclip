@@ -10,7 +10,7 @@ use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use crate::client::{AddressSource, ClientNetwork};
+use crate::client::{AddressSource, ClientNetwork, ClientSite};
 use crate::occupancy::{ConnectionClaim, Occupancy, RoomShare, RoomsPerNetwork};
 use crate::public_url::WebOrigin;
 use crate::queue::{MemoryShare, QueueMemory};
@@ -140,24 +140,28 @@ impl Usage {
         now: Instant,
     ) -> Self {
         Self {
-            occupancy: Occupancy::new(rooms),
+            occupancy: Occupancy::of_network(rooms),
             attempts: AttemptBudget::full(now),
             allowance: data_budget.allowance(now),
             memory,
         }
     }
 
-    fn open_connection(&mut self, now: Instant) -> Result<Admitted, Refusal> {
+    fn open_connection(
+        &mut self,
+        site: Option<&Occupancy>,
+        now: Instant,
+    ) -> Result<Admitted, Refusal> {
         if !self.attempts.take(now) {
             return Err(Refusal::TooManyAttempts);
         }
         let connection = self
             .occupancy
-            .connect()
+            .connect(site)
             .ok_or(Refusal::TooManyConnections)?;
         Ok(Admitted {
             _connection: connection,
-            rooms: self.occupancy.room_share(),
+            rooms: self.occupancy.room_share(site),
             memory: self.memory.clone(),
         })
     }
@@ -183,6 +187,8 @@ struct Admitted {
 
 struct Networks {
     usage: HashMap<ClientNetwork, Usage>,
+    /// Never more than networks, so both are swept together.
+    sites: HashMap<ClientSite, Occupancy>,
     /// Size at which idle networks are swept out. It doubles with the busy
     /// ones, so sweeping stays cheap however many networks there are.
     sweep_at: usize,
@@ -199,15 +205,22 @@ impl Networks {
     ) -> Result<Admitted, Refusal> {
         if self.usage.len() >= self.sweep_at {
             self.usage.retain(|_, usage| !usage.is_idle(now));
+            self.sites.retain(|_, site| !site.is_empty());
             self.sweep_at = (self.usage.len() * 2).max(MIN_SWEEP_SIZE);
         }
+        let site = network.site().map(|site| {
+            &*self
+                .sites
+                .entry(site)
+                .or_insert_with(|| Occupancy::of_site(self.rooms_per_network))
+        });
         self.usage
             .entry(network)
             .or_insert_with(|| {
                 let memory = self.queue_memory.share();
                 Usage::new(self.rooms_per_network, self.data_budget, memory, now)
             })
-            .open_connection(now)
+            .open_connection(site, now)
     }
 
     fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
@@ -234,6 +247,7 @@ impl Admission {
             address_source,
             networks: Mutex::new(Networks {
                 usage: HashMap::new(),
+                sites: HashMap::new(),
                 sweep_at: MIN_SWEEP_SIZE,
                 rooms_per_network,
                 data_budget,

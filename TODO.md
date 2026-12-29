@@ -51,20 +51,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
 
 Found in a review of the relay and the pages; none of them is fixed yet.
 
-- [ ] **23. Rooms per network, coarser IPv6 unit:** every connection can open
-      a room, and an IPv6 /64 counts as one network with 64 connections.
-      About 157 /64 networks fill the 10,000 rooms, and an ordinary /56 from
-      a hoster has 256 of them; with `--max-rooms 500` eight IPv4 addresses
-      are enough. New pairings then get close code 4003.
-      - Decided: limit the rooms a network may hold open, and let the operator
-        set that number with an option of its own (command line and
-        environment variable, like `--max-rooms`).
-      - Proposed default: 1/50 of `--max-rooms`, i.e. 10 at 500 and 200 at
-        10,000. In the LAN the 64 connections are reached first, so nothing
-        changes there. All people behind one address share the number.
-      - Proposed for IPv6: keep the limits per /64 and add higher ones for
-        the /56 around it. Nothing coarser, because mobile carriers give
-        every phone a /64 of its own.
 - [ ] **25. Limits before the WebSocket upgrade:** admission only covers
       `/ws`. Plain HTTP connections are not counted per network, and the HTTP
       server has no timer, so no timeout for reading request headers: idle or
@@ -123,3 +109,8 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       the part after 20 s, so the transfer takes about three times as long as
       the budget asks for. Let small frames pass during a hold-off, paid from
       the leniency instead of the budget.
+- [ ] **38. The other limits per IPv6 site:** connections and rooms are
+      limited for the /56 around a /64 too, but connection attempts, the data
+      budget and the queue memory only per /64. A single /56 thus has 256
+      data budgets, and eight of its /64 are enough to fill the queue memory
+      with devices that never read.

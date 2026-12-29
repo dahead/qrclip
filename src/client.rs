@@ -8,6 +8,14 @@ const FORWARDED_FOR: &str = "x-forwarded-for";
 /// An IPv6 customer gets at least a /64 and can pick any address in it, so
 /// the whole prefix counts as one client.
 const IPV6_NETWORK_BITS: u32 = 64;
+/// Many IPv6 customers get this much, which is 256 networks. Nothing coarser,
+/// because mobile carriers give every phone a network of its own.
+const IPV6_SITE_BITS: u32 = 56;
+
+fn prefix(address: Ipv6Addr, bits: u32) -> Ipv6Addr {
+    let mask = u128::MAX << (u128::BITS - bits);
+    Ipv6Addr::from_bits(address.to_bits() & mask)
+}
 
 /// The unit the limits are counted for: one IPv4 address or one IPv6 network.
 /// Several people behind one NAT share it.
@@ -18,13 +26,23 @@ impl ClientNetwork {
     pub fn of(ip: IpAddr) -> Self {
         match ip.to_canonical() {
             IpAddr::V4(v4) => Self(IpAddr::V4(v4)),
-            IpAddr::V6(v6) => {
-                let mask = u128::MAX << (u128::BITS - IPV6_NETWORK_BITS);
-                Self(IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & mask)))
-            }
+            IpAddr::V6(v6) => Self(IpAddr::V6(prefix(v6, IPV6_NETWORK_BITS))),
+        }
+    }
+
+    /// `None` for an IPv4 address, whose neighbors belong to other people.
+    pub fn site(self) -> Option<ClientSite> {
+        match self.0 {
+            IpAddr::V4(_) => None,
+            IpAddr::V6(v6) => Some(ClientSite(prefix(v6, IPV6_SITE_BITS))),
         }
     }
 }
+
+/// The IPv6 networks that likely belong to one customer. Without limits of
+/// its own, a site would have those of every network in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ClientSite(Ipv6Addr);
 
 /// Where the client's address is read from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +116,16 @@ mod tests {
             ClientNetwork::of(ip("2001:db8:1:2::1")),
             ClientNetwork::of(ip("2001:db8:1:3::1"))
         );
+    }
+
+    #[test]
+    fn neighboring_ipv6_networks_form_a_site() {
+        let site = |text| ClientNetwork::of(ip(text)).site();
+        assert!(site("2001:db8:1:200::1").is_some());
+        assert_eq!(site("2001:db8:1:200::1"), site("2001:db8:1:2ff::1"));
+        assert_ne!(site("2001:db8:1:200::1"), site("2001:db8:1:300::1"));
+        assert_eq!(site("192.0.2.1"), None);
+        assert_eq!(site("::ffff:192.0.2.1"), None);
     }
 
     #[test]
