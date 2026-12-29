@@ -9,9 +9,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use axum::extract::ws::{CloseFrame, Message};
-use serde::Serialize;
-use tokio::sync::mpsc;
+use axum::extract::ws::Message;
+
+use crate::queue::PeerSender;
+
+mod event;
+
+pub use event::{CloseReason, ServerEvent};
 
 /// Guards against memory exhaustion by mass-created rooms. Every connection
 /// can hold a queue of frames, so a small machine needs a lower limit.
@@ -40,97 +44,12 @@ const MAX_REMOVED: usize = 64;
 const MAX_KNOCKERS: usize = 8;
 
 pub type PeerId = u64;
-pub type PeerSender = mpsc::Sender<Message>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum JoinError {
     TooManyRooms,
     RoomFull,
     Removed,
-}
-
-/// Why the server ends a connection. The clients tell the reasons apart by the
-/// close code (4000-4999 are free for applications).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CloseReason {
-    /// The same device connected again. The client does not reconnect on its
-    /// own, otherwise two tabs of one device would evict each other forever.
-    Replaced,
-    RoomFull,
-    Busy,
-    /// The host removed this device from the pairing.
-    Removed,
-    /// The host ended the pairing for everyone.
-    Ended,
-}
-
-impl CloseReason {
-    fn code(self) -> u16 {
-        match self {
-            Self::Replaced => 4001,
-            Self::RoomFull => 4002,
-            Self::Busy => 4003,
-            Self::Removed => 4004,
-            Self::Ended => 4005,
-        }
-    }
-
-    fn text(self) -> &'static str {
-        match self {
-            Self::Replaced => "replaced",
-            Self::RoomFull => "room full",
-            Self::Busy => "server busy",
-            Self::Removed => "removed",
-            Self::Ended => "ended",
-        }
-    }
-
-    pub fn to_message(self) -> Message {
-        Message::Close(Some(CloseFrame {
-            code: self.code(),
-            reason: self.text().into(),
-        }))
-    }
-}
-
-impl From<JoinError> for CloseReason {
-    fn from(err: JoinError) -> Self {
-        match err {
-            JoinError::TooManyRooms => Self::Busy,
-            JoinError::RoomFull => Self::RoomFull,
-            JoinError::Removed => Self::Removed,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum ServerEvent<'a> {
-    /// Device IDs this client can reach: for the host all others, for
-    /// everyone else just the host.
-    Peers {
-        count: usize,
-        devices: Vec<&'a str>,
-    },
-    Msg {
-        from: &'a str,
-        data: &'a str,
-    },
-    /// For a device that found the room full and now waits for the host's
-    /// approval.
-    Knocking,
-    /// For the host: the devices waiting for its approval.
-    Knocks {
-        devices: Vec<&'a str>,
-    },
-}
-
-impl ServerEvent<'_> {
-    pub fn to_message(&self) -> Option<Message> {
-        serde_json::to_string(self)
-            .ok()
-            .map(|json| Message::Text(json.into()))
-    }
 }
 
 struct Peer {
@@ -255,7 +174,7 @@ pub fn clamp_capacity(capacity: usize) -> usize {
 
 fn close_all(senders: Vec<PeerSender>, reason: CloseReason) {
     for sender in senders {
-        let _ = sender.try_send(reason.to_message());
+        sender.send(reason.to_message());
     }
 }
 
@@ -342,7 +261,7 @@ impl Relay {
                 );
             } else {
                 if let Some(message) = ServerEvent::Knocking.to_message() {
-                    let _ = sender.try_send(message);
+                    sender.send(message);
                 }
                 entry.knockers.insert(id, Knocker { device, sender });
             }
@@ -536,7 +455,7 @@ impl Relay {
         // A full queue means the client is stuck; drop instead of blocking.
         targets
             .into_iter()
-            .filter(|sender| sender.try_send(message.clone()).is_ok())
+            .filter(|sender| sender.send(message.clone()))
             .count()
     }
 
@@ -563,7 +482,7 @@ impl Relay {
             .unwrap_or_default();
         for (sender, message) in views {
             if let Some(message) = message {
-                let _ = sender.try_send(message);
+                sender.send(message);
             }
         }
     }
@@ -582,7 +501,7 @@ impl Relay {
             Some((host.sender.clone(), message))
         });
         if let Some((sender, message)) = update {
-            let _ = sender.try_send(message);
+            sender.send(message);
         }
     }
 

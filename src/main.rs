@@ -7,6 +7,7 @@ mod info;
 mod instance;
 mod mdns;
 mod public_url;
+mod queue;
 mod relay;
 mod stats;
 mod traffic;

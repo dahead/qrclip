@@ -11,9 +11,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::sync::mpsc;
 
 use crate::admission::{Admission, Permit};
+use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 use crate::stats::Counters;
 use crate::traffic::Volume;
@@ -27,9 +27,6 @@ const PING_INTERVAL: Duration = Duration::from_secs(25);
 /// locked phone. The peer count then drops and the other side holds texts back
 /// instead of sending them into a dead connection.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
-/// Bounds the memory per slow client (capacity times message size). The
-/// clients themselves keep only a few parts unacknowledged at a time.
-const OUTBOX_CAPACITY: usize = 16;
 /// Session and device IDs: 16 random bytes each, base64url without padding.
 const ID_LEN: usize = 22;
 
@@ -172,7 +169,7 @@ async fn run_session(
         relay, counters, ..
     } = endpoint;
     let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::channel::<Message>(OUTBOX_CAPACITY);
+    let (tx, mut rx) = peer_queue();
 
     let peer = match relay.join(&room, &device, role, tx) {
         Ok(peer) => peer,
@@ -186,17 +183,17 @@ async fn run_session(
         let mut ping = tokio::time::interval(PING_INTERVAL);
         loop {
             let outgoing = tokio::select! {
-                msg = rx.recv() => match msg {
-                    Some(msg) => msg,
+                queued = rx.recv() => match queued {
+                    Some(queued) => queued,
                     // Without a close message of its own, the room drops the
                     // sender before this session ends only when the same
                     // device has reconnected.
-                    None => CloseReason::Replaced.to_message(),
+                    None => Queued::new(CloseReason::Replaced.to_message()),
                 },
-                _ = ping.tick() => Message::Ping(Default::default()),
+                _ = ping.tick() => Queued::new(Message::Ping(Default::default())),
             };
-            let closing = matches!(outgoing, Message::Close(_));
-            if sink.send(outgoing).await.is_err() || closing {
+            let closing = matches!(outgoing.message, Message::Close(_));
+            if sink.send(outgoing.message).await.is_err() || closing {
                 break;
             }
         }
