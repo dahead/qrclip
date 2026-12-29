@@ -28,6 +28,7 @@ use config::{Config, ConfigError, LanAnnouncement};
 use info::{InfoState, VERSION};
 use instance::Occupant;
 use mdns::Announcement;
+use queue::QueueMemory;
 use relay::Relay;
 use stats::Counters;
 
@@ -88,8 +89,9 @@ async fn run(config: Config) -> std::io::Result<()> {
         Some(url) => OriginPolicy::Only(url.origin()),
         None => OriginPolicy::Any,
     };
+    let memory = QueueMemory::new(config.memory_ceiling);
     let endpoint = ws::Endpoint {
-        relay: Relay::new(config.room_limit),
+        relay: Relay::new(config.room_limit, Arc::clone(&memory)),
         admission: Admission::new(origin_policy, config.address_source, config.data_budget),
         counters: Counters::new(),
     };
@@ -99,6 +101,7 @@ async fn run(config: Config) -> std::io::Result<()> {
             Arc::clone(&endpoint.counters),
             Arc::clone(&endpoint.relay),
             Arc::clone(&endpoint.admission),
+            memory,
         ));
     }
     let info_state = Arc::new(InfoState {

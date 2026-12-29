@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 
 use crate::client::AddressSource;
 use crate::public_url::{InvalidPublicUrl, PublicUrl};
+use crate::queue::MemoryCeiling;
 use crate::relay::RoomLimit;
 use crate::stats::StatsInterval;
 use crate::traffic::{DataBudget, Volume};
@@ -14,7 +15,8 @@ qrclip - send text and files from a smartphone to a PC via QR code pairing
 
 Usage:
   qrclip [--listen ADDRESS:PORT] [--public-url URL] [--trust-proxy]
-         [--data-budget MIB] [--max-rooms N] [--stats MINUTES]
+         [--data-budget MIB] [--queue-memory MIB] [--max-rooms N]
+         [--stats MINUTES]
          [--no-mdns] [--browser | --no-browser]
 
 Options:
@@ -32,6 +34,10 @@ Options:
                           over every hour, in MiB; beyond it transfers continue
                           only as fast as it refills (default: unlimited)
                           Environment variable: QRCLIP_DATA_BUDGET
+  --queue-memory MIB      Memory for frames waiting for slow devices, all rooms
+                          together, at least 16; beyond it frames are dropped
+                          and sent again by the pages (default: 256)
+                          Environment variable: QRCLIP_QUEUE_MEMORY
   --max-rooms N           Pairings the server holds at once (default: 10000)
                           Environment variable: QRCLIP_MAX_ROOMS
   --stats MINUTES         Print load figures at this interval (default: never)
@@ -56,6 +62,7 @@ pub struct Config {
     pub public_url: Option<PublicUrl>,
     pub address_source: AddressSource,
     pub data_budget: DataBudget,
+    pub memory_ceiling: MemoryCeiling,
     pub room_limit: RoomLimit,
     pub stats: Option<StatsInterval>,
     pub lan_announcement: LanAnnouncement,
@@ -86,7 +93,7 @@ impl fmt::Display for ConfigError {
                 write!(f, "invalid public URL (expected http:// or https://): {v}")
             }
             Self::InvalidAmount { option, value } => {
-                write!(f, "{option} expects a whole number above 0: {value}")
+                write!(f, "{option} does not accept this amount: {value}")
             }
             Self::InvalidTrustProxy(v) => {
                 write!(f, "invalid QRCLIP_TRUST_PROXY (expected 1 or 0): {v}")
@@ -103,6 +110,7 @@ impl Config {
         let mut listen = std::env::var("QRCLIP_LISTEN").ok();
         let mut public_url = std::env::var("QRCLIP_PUBLIC_URL").ok();
         let mut data_budget = std::env::var("QRCLIP_DATA_BUDGET").ok();
+        let mut queue_memory = std::env::var("QRCLIP_QUEUE_MEMORY").ok();
         let mut max_rooms = std::env::var("QRCLIP_MAX_ROOMS").ok();
         let mut stats = std::env::var("QRCLIP_STATS").ok();
         let mut address_source = match std::env::var("QRCLIP_TRUST_PROXY") {
@@ -126,6 +134,9 @@ impl Config {
                 "--trust-proxy" => address_source = AddressSource::ProxyHeader,
                 "--data-budget" => {
                     data_budget = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
+                }
+                "--queue-memory" => {
+                    queue_memory = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
                 }
                 "--max-rooms" => {
                     max_rooms = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
@@ -152,6 +163,8 @@ impl Config {
             DataBudget::per_hour(Volume::mebibytes(mib))
         })?
         .unwrap_or_default();
+        let memory_ceiling =
+            amount("--queue-memory", queue_memory, MemoryCeiling::mebibytes)?.unwrap_or_default();
         let room_limit = amount("--max-rooms", max_rooms, |rooms| {
             RoomLimit::new(usize::try_from(rooms).ok()?)
         })?
@@ -163,6 +176,7 @@ impl Config {
             public_url,
             address_source,
             data_budget,
+            memory_ceiling,
             room_limit,
             stats,
             lan_announcement,

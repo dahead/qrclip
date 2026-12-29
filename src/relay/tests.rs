@@ -1,6 +1,13 @@
 use super::*;
 
-use crate::queue::{PeerReceiver, Queued, peer_queue};
+use crate::queue::{MemoryCeiling, PeerReceiver, Queued, peer_queue};
+
+fn new_relay() -> Arc<Relay> {
+    Relay::new(
+        RoomLimit::default(),
+        QueueMemory::new(MemoryCeiling::default()),
+    )
+}
 
 const HOST: Role = Role::Host {
     capacity: DEFAULT_CAPACITY,
@@ -58,7 +65,7 @@ fn last_devices(rx: &mut PeerReceiver) -> Vec<String> {
 
 #[tokio::test]
 async fn forwards_between_host_and_guest_and_cleans_up() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx_a, mut rx_a) = peer_queue();
     let (tx_b, mut rx_b) = peer_queue();
 
@@ -97,7 +104,7 @@ async fn forwards_between_host_and_guest_and_cleans_up() {
 
 #[test]
 fn one_to_one_by_default() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, _rx_pc) = peer_queue();
     relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, _rx_a) = peer_queue();
@@ -111,7 +118,7 @@ fn one_to_one_by_default() {
 
 #[test]
 fn keeps_a_seat_for_the_absent_host() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, _rx_a) = peer_queue();
     relay.join("r", "a", Role::Guest, tx).expect("guest");
     let (tx, _rx_b) = peer_queue();
@@ -129,7 +136,7 @@ fn keeps_a_seat_for_the_absent_host() {
 
 #[test]
 fn only_the_host_grows_the_group() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, _rx_pc) = peer_queue();
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, _rx_a) = peer_queue();
@@ -156,7 +163,7 @@ fn only_the_host_grows_the_group() {
 
 #[tokio::test]
 async fn guests_only_see_and_reach_the_host() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, mut rx_pc) = peer_queue();
     let pc = relay
         .join(
@@ -204,7 +211,7 @@ fn close_code(queued: Option<Queued>) -> u16 {
 
 #[tokio::test]
 async fn host_removes_a_device_for_good() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, mut rx_pc) = peer_queue();
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, mut rx_a) = peer_queue();
@@ -240,7 +247,7 @@ async fn host_removes_a_device_for_good() {
 
 #[tokio::test]
 async fn host_ends_the_pairing_for_everyone() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, mut rx_pc) = peer_queue();
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, mut rx_a) = peer_queue();
@@ -263,7 +270,7 @@ async fn host_ends_the_pairing_for_everyone() {
 
 #[tokio::test]
 async fn same_device_replaces_its_old_connection() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx_pc, mut rx_pc) = peer_queue();
     let (tx_old, mut rx_old) = peer_queue();
     let (tx_new, mut rx_new) = peer_queue();
@@ -295,7 +302,7 @@ async fn same_device_replaces_its_old_connection() {
 
 #[tokio::test]
 async fn a_full_room_lets_devices_knock_when_the_host_asks_for_it() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, mut rx_pc) = peer_queue();
     let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, mut rx_a) = peer_queue();
@@ -340,7 +347,7 @@ async fn a_full_room_lets_devices_knock_when_the_host_asks_for_it() {
 
 #[tokio::test]
 async fn knocking_ends_when_the_host_denies_it_or_turns_it_off() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, mut rx_pc) = peer_queue();
     let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, _rx_a) = peer_queue();
@@ -379,7 +386,7 @@ async fn knocking_ends_when_the_host_denies_it_or_turns_it_off() {
 
 #[tokio::test]
 async fn a_returning_host_learns_who_is_waiting() {
-    let relay = Relay::new(RoomLimit::default());
+    let relay = new_relay();
     let (tx, _rx) = peer_queue();
     let old_pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, _rx_a) = peer_queue();
@@ -404,4 +411,33 @@ async fn a_returning_host_learns_who_is_waiting() {
     assert_eq!(relay.room_count(), 1);
     relay.leave("r", c);
     assert_eq!(relay.room_count(), 0);
+}
+
+#[tokio::test]
+async fn drops_frames_beyond_the_memory_ceiling() {
+    const ROOM: &str = "room";
+    let ceiling = MemoryCeiling::mebibytes(16).expect("valid ceiling");
+    let relay = Relay::new(RoomLimit::default(), QueueMemory::new(ceiling));
+    let host = Role::Host {
+        capacity: 3,
+        when_full: WhenFull::Refuse,
+    };
+    let (tx, _rx_pc) = peer_queue();
+    let pc = relay.join(ROOM, "pc", host, tx).unwrap();
+    let (tx, mut rx_a) = peer_queue();
+    relay.join(ROOM, "a", Role::Guest, tx).unwrap();
+    let (tx, _rx_b) = peer_queue();
+    relay.join(ROOM, "b", Role::Guest, tx).unwrap();
+
+    // Each frame waits for both phones, so eight of them fill 16 MiB while
+    // both queues still have room.
+    let frame = "A".repeat(1024 * 1024);
+    for _ in 0..8 {
+        assert_eq!(relay.forward(ROOM, pc, None, &frame), 2);
+    }
+    assert_eq!(relay.forward(ROOM, pc, None, &frame), 0);
+
+    // One phone takes its frames: that memory is free again.
+    while rx_a.try_recv().is_some() {}
+    assert_eq!(relay.forward(ROOM, pc, None, &frame), 2);
 }

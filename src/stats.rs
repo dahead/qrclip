@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::admission::{Admission, Refusal};
+use crate::queue::QueueMemory;
 use crate::relay::Relay;
 use crate::traffic::Volume;
 
@@ -107,6 +108,7 @@ pub async fn report(
     counters: Arc<Counters>,
     relay: Arc<Relay>,
     admission: Arc<Admission>,
+    memory: Arc<QueueMemory>,
 ) {
     let mut ticks = tokio::time::interval(interval.duration());
     // The first tick fires at once, before anything could have happened.
@@ -114,11 +116,14 @@ pub async fn report(
     loop {
         ticks.tick().await;
         println!(
-            "stats: {} rooms, {} connections; last {} min: {}",
+            "stats: {} rooms, {} connections, {} waiting; last {} min: {}, \
+             {} frames dropped for lack of memory",
             relay.room_count(),
             admission.connection_count(),
+            memory.in_use(),
             interval.minutes,
-            counters.take()
+            counters.take(),
+            memory.take_refused()
         );
     }
 }

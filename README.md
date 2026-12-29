@@ -55,7 +55,7 @@ Details:
 
 ```
 qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
-       [--data-budget MIB] [--max-rooms N] [--stats MINUTES]
+       [--data-budget MIB] [--queue-memory MIB] [--max-rooms N] [--stats MINUTES]
        [--no-mdns] [--browser | --no-browser]
 ```
 
@@ -65,6 +65,7 @@ qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
 | `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code |
 | `--trust-proxy` | `QRCLIP_TRUST_PROXY=1` | off | Take the client address from `X-Forwarded-For` |
 | `--data-budget` | `QRCLIP_DATA_BUDGET` | unlimited | MiB each client address may send at once and again per hour |
+| `--queue-memory` | `QRCLIP_QUEUE_MEMORY` | 256 | MiB for frames waiting for slow devices, all pairings together |
 | `--max-rooms` | `QRCLIP_MAX_ROOMS` | 10000 | Pairings the server holds at once |
 | `--stats` | `QRCLIP_STATS` | never | Print load figures every so many minutes |
 | `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
@@ -105,7 +106,7 @@ proxy that does.
 
 ```sh
 qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy \
-       --data-budget 500 --max-rooms 500 --stats 10
+       --data-budget 500 --queue-memory 128 --max-rooms 500 --stats 10
 ```
 
 Caddy:
@@ -146,13 +147,17 @@ What the options do:
   transfer continues slowly instead of failing. A frame sent to several
   phones counts once per phone. Without the option nothing is limited, which
   is right in the LAN.
-- `--max-rooms 500` bounds the memory: for every connected device up to
-  16 MiB can wait in the server while that device is too slow to take it.
-  Normal use needs a small fraction of that. Further pairings are refused
+- `--queue-memory 128` bounds the memory: frames wait in the server while
+  the device they are for is too slow to take them, up to 16 per device.
+  All of them together never take more than this many MiB (at least 16,
+  256 if not set). At the ceiling further frames are dropped and the pages
+  send them again, so set it to what the machine can spare.
+- `--max-rooms 500` bounds the number of pairings; further ones are refused
   while the server is full.
 - `--stats 10` prints a line every 10 minutes: rooms and connections right
-  now, and for the interval the admitted and refused connections, the
-  relayed volume and the frames dropped over the data budget. It contains no
+  now and the memory taken by waiting frames, and for the interval the
+  admitted and refused connections, the relayed volume and the frames
+  dropped over the data budget or for lack of memory. It contains no
   addresses, IDs or contents. With systemd it lands in the journal
   (`journalctl -u qrclip`).
 

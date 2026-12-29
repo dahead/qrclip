@@ -50,8 +50,3 @@ they are never reassigned, so gaps appear when items are done or dropped.
       `--data-budget` drops a sender's frames once its budget is used up, and
       the resend continues the transfer slowly. The page shows only slow
       progress; it could say why and for how long.
-- [ ] **19. Memory ceiling for waiting frames:** up to 16 MiB can wait per slow
-      receiver, so one client address with its 64 connections can make the
-      server hold about 1 GiB. Count the queued bytes of all rooms and drop
-      frames above a ceiling, instead of bounding the memory only through the
-      number of rooms.

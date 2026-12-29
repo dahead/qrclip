@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::extract::ws::Message;
 
-use crate::queue::PeerSender;
+use crate::queue::{PeerSender, QueueMemory};
 
 mod event;
 
@@ -161,10 +161,10 @@ pub enum Role {
 
 type Rooms = HashMap<String, Room>;
 
-#[derive(Default)]
 pub struct Relay {
     rooms: Mutex<Rooms>,
     room_limit: RoomLimit,
+    memory: Arc<QueueMemory>,
     next_peer_id: AtomicU64,
 }
 
@@ -179,10 +179,12 @@ fn close_all(senders: Vec<PeerSender>, reason: CloseReason) {
 }
 
 impl Relay {
-    pub fn new(room_limit: RoomLimit) -> Arc<Self> {
+    pub fn new(room_limit: RoomLimit, memory: Arc<QueueMemory>) -> Arc<Self> {
         Arc::new(Self {
+            rooms: Mutex::default(),
             room_limit,
-            ..Self::default()
+            memory,
+            next_peer_id: AtomicU64::default(),
         })
     }
 
@@ -452,10 +454,14 @@ impl Relay {
         let Some(message) = message else {
             return 0;
         };
-        // A full queue means the client is stuck; drop instead of blocking.
+        // Dropped where the server's memory or the device's queue is full.
         targets
             .into_iter()
-            .filter(|sender| sender.send(message.clone()))
+            .filter(|sender| {
+                self.memory
+                    .reserve(data.len())
+                    .is_some_and(|reservation| sender.send_reserved(message.clone(), reservation))
+            })
             .count()
     }
 
