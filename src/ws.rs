@@ -1,17 +1,19 @@
 //! WebSocket endpoint: joins a client to its room and forwards ciphertext
 //! unchanged.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
+use crate::admission::Admission;
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 
 /// Clients split long texts into parts that stay below this limit once
@@ -106,12 +108,25 @@ fn parse_frame(text: &str) -> Option<Frame<'_>> {
     is_valid_payload(data).then_some(Frame::Data { to, data })
 }
 
+#[derive(Clone)]
+pub struct Endpoint {
+    pub relay: Arc<Relay>,
+    pub admission: Arc<Admission>,
+}
+
 pub async fn handler(
     ws: WebSocketUpgrade,
     Path(room): Path<String>,
     Query(params): Query<ConnectParams>,
-    State(relay): State<Arc<Relay>>,
+    ConnectInfo(socket): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    State(endpoint): State<Endpoint>,
 ) -> Response {
+    // Malformed requests count as attempts as well.
+    let permit = match endpoint.admission.admit(socket, &headers) {
+        Ok(permit) => permit,
+        Err(refusal) => return refusal.into_response(),
+    };
     if !is_valid_id(&room) {
         return (StatusCode::BAD_REQUEST, "invalid session ID").into_response();
     }
@@ -120,7 +135,10 @@ pub async fn handler(
     }
     let role = params.role();
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| run_session(socket, room, params.d, role, relay))
+        .on_upgrade(move |socket| async move {
+            run_session(socket, room, params.d, role, endpoint.relay).await;
+            drop(permit);
+        })
 }
 
 fn is_valid_id(id: &str) -> bool {

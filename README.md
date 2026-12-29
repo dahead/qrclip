@@ -48,13 +48,15 @@ Details:
 ## Server
 
 ```
-qrclip [--listen ADDR:PORT] [--public-url URL] [--no-mdns] [--browser | --no-browser]
+qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy] [--no-mdns]
+       [--browser | --no-browser]
 ```
 
 | Option | Environment | Default | Purpose |
 |---|---|---|---|
 | `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code |
+| `--trust-proxy` | `QRCLIP_TRUST_PROXY=1` | off | Take the client address from `X-Forwarded-For` |
 | `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
 | `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page at startup |
 | `--version` | – | – | Show the version |
@@ -93,8 +95,19 @@ qr.example.org {
 ```
 
 ```sh
-qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org
+qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy
 ```
+
+With `--public-url` the server accepts connections only from pages of that
+address, so no other website can use it as its relay.
+
+Each client address may hold 64 connections and open one new connection per
+second (60 at once after a pause); an IPv6 /64 counts as one address. Behind
+a proxy all clients would share the proxy's address and with it one limit.
+`--trust-proxy` takes the address from the last entry of `X-Forwarded-For`
+instead, which Caddy sets by itself. Use it only if every request passes the
+proxy (listen on `127.0.0.1`), because a client that reaches the server
+directly could send that header itself.
 
 ## Build
 

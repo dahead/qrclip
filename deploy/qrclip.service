@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 ExecStart=/usr/local/bin/qrclip --listen 0.0.0.0:8080
 # Behind a reverse proxy with HTTPS, instead e.g.:
-# ExecStart=/usr/local/bin/qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org
+# ExecStart=/usr/local/bin/qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy
 Restart=on-failure
 DynamicUser=yes
 NoNewPrivileges=yes

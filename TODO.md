@@ -33,7 +33,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
       weakened (NSA lists only curves of 384 bits or more, Chrome stops trusting
       certificates on the most common 256-bit curve on 2027-03-15). The message
       encryption is not affected, it is symmetric with the key from the QR code.
-- [ ] **6. Connection limit per IP address** in the server.
 - [ ] **11. Confirm the pairing with a short code:** both sides show 4 characters
       or emojis derived from the key and the device IDs, so it is visible
       *which* device is in the room, not just how many.
@@ -47,3 +46,11 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
+- [ ] **18. Data budget on a public server:** a volume limit per room and per
+      client network (some hundred MB per hour), so nobody uses the relay as a
+      free data line. Open: how the sender learns that it was held back.
+- [ ] **19. Room limit that fits the memory:** up to 16 MiB can wait per slow
+      receiver, so the 10,000 rooms the server allows are more than a small
+      machine holds. Make the limit an option or derive it from the memory.
+- [ ] **20. Counters for the operator:** rooms, connections, refused attempts
+      and relayed volume as a periodic log line, never contents or addresses.

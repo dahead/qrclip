@@ -9,6 +9,7 @@ use axum::extract::State;
 use serde::Serialize;
 
 use crate::mdns::Announcement;
+use crate::public_url::PublicUrl;
 
 /// Shown on the PC page; also lets a second start recognize an older running instance.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -16,7 +17,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Serialize)]
 pub struct ServerInfo {
     /// Configured address (e.g. behind a reverse proxy); takes precedence.
-    pub public_url: Option<String>,
+    pub public_url: Option<PublicUrl>,
     /// Most likely first.
     pub lan: Vec<LanEntry>,
     /// Address by mDNS name; unlike the LAN addresses it survives a change of
@@ -33,7 +34,7 @@ pub struct LanEntry {
 }
 
 pub struct InfoState {
-    pub public_url: Option<String>,
+    pub public_url: Option<PublicUrl>,
     pub port: u16,
     pub announcement: Option<Arc<Announcement>>,
 }

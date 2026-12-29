@@ -1,13 +1,17 @@
+mod admission;
 mod assets;
+mod client;
 mod config;
 mod desktop;
 mod info;
 mod instance;
 mod mdns;
+mod public_url;
 mod relay;
 mod ws;
 
 use std::io::ErrorKind;
+use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -15,6 +19,8 @@ use axum::Router;
 use axum::middleware;
 use axum::routing::get;
 
+use admission::{Admission, OriginPolicy};
+use client::AddressSource;
 use config::{Config, ConfigError, LanAnnouncement};
 use info::{InfoState, VERSION};
 use instance::Occupant;
@@ -74,6 +80,14 @@ async fn run(config: Config) -> std::io::Result<()> {
         desktop::open_browser(&browser_url(&config, port));
     }
 
+    let origin_policy = match &config.public_url {
+        Some(url) => OriginPolicy::Only(url.origin()),
+        None => OriginPolicy::Any,
+    };
+    let endpoint = ws::Endpoint {
+        relay: Relay::new(),
+        admission: Admission::new(origin_policy, config.address_source),
+    };
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
         port,
@@ -85,12 +99,15 @@ async fn run(config: Config) -> std::io::Result<()> {
         .route("/s", get(assets::phone_page))
         .route("/assets/{*name}", get(assets::file))
         .route("/api/info", get(info::handler).with_state(info_state))
-        .route("/ws/{room}", get(ws::handler).with_state(Relay::new()))
+        .route("/ws/{room}", get(ws::handler).with_state(endpoint))
         .layer(middleware::from_fn(assets::security_headers));
 
-    let served = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await;
+    let served = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await;
     // Open connections may still hold the page state, so the announcement is
     // stopped through its own handle instead of waiting for them.
     if let Some(announcement) = announcement {
@@ -133,20 +150,29 @@ async fn port_in_use(config: &Config, err: std::io::Error) -> std::io::Result<()
 /// safest choice; the page then offers the LAN addresses for the QR code itself.
 fn browser_url(config: &Config, port: u16) -> String {
     if let Some(url) = &config.public_url {
-        return url.clone();
+        return url.to_string();
     }
     let ip = config.listen.ip();
     if ip.is_unspecified() || ip.is_loopback() {
         format!("http://localhost:{port}")
     } else {
-        format!("http://{}", std::net::SocketAddr::new(ip, port))
+        format!("http://{}", SocketAddr::new(ip, port))
     }
 }
 
 fn print_start_banner(config: &Config, port: u16, announcement: Option<&Announcement>) {
     println!("qrclip {VERSION} listening on {}", config.listen);
     match &config.public_url {
-        Some(url) => println!("  Public address: {url}"),
+        Some(url) => {
+            println!("  Public address: {url}");
+            if url.is_https() && config.address_source == AddressSource::Socket {
+                println!(
+                    "  Warning: the proxy in front of this server makes all clients look like\n  \
+                     one address, so they share one connection limit. Let the proxy set\n  \
+                     X-Forwarded-For and start qrclip with --trust-proxy."
+                );
+            }
+        }
         None => {
             println!("  Open in a browser on this PC:");
             println!("    http://localhost:{port}");
