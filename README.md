@@ -2,11 +2,17 @@
 
 # qrclip
 
-Move text and files between your phone and your PC, in both directions.
-Scan a QR code and the two are paired. No app, no account: one small program
-on the PC, the phone just uses its browser.
+Move text and files between your PC and your phone, tablet or another
+computer, in both directions. Scan a QR code and the two are paired. No app,
+no account: one small program on one computer, every device just uses its
+browser.
 
-![PC and phone, paired](docs/screenshot.png)
+Three words are used below. The **server** is the qrclip program. The
+**host** is the device whose browser shows the QR code, usually the PC the
+server runs on. A **device** is whatever joins the host: a phone that scans
+the code, or anything else with a browser that opens the code's link.
+
+![Host and phone, paired](docs/screenshot.png)
 
 [The same in the light color scheme](docs/screenshot-light.png)
 
@@ -19,27 +25,31 @@ on the PC, the phone just uses its browser.
 
 ## How to use
 
-1. Scan the QR code on the PC page with the phone's camera and open the link.
+1. Scan the QR code on the host page with a phone's camera and open the link.
+   A device without a camera opens the link under **Show link** instead.
 2. Type a text or pick files on either device and press **Send**.
 3. Copy the text or save the files on the other device.
 
 Details:
 
 - Texts and files can be up to 20 MB.
-- The pairing lasts until the PC tab is closed. The phone does not have to
-  scan again.
+- The link contains the key: type it on the other device, or pass it on only
+  by a way you trust. Whoever has it can join while a seat is free.
+- The pairing lasts until the host's tab is closed. A device does not have
+  to scan again.
 - A message to a locked phone arrives once the phone is back.
-- The PC copies received text to the clipboard while its tab is in front.
-- **+ Add device** lets up to 7 phones join. Phones only talk to the PC.
-- **Join requests** (off by default): a phone that scans a full
-  pairing waits until you click **Allow** or **Deny** on the PC.
-- **Remove** and **New pairing** make phones forget the pairing.
-- **Renew key** replaces the key. Connected phones stay paired, the old QR
+- The host copies received text to the clipboard while its tab is in front.
+- **+ Add device** lets up to 7 devices join. Devices only talk to the host.
+- **Join requests** (off by default): a device that scans a full
+  pairing waits until you click **Allow** or **Deny** on the host.
+- **Remove** and **New pairing** make devices forget the pairing.
+- **Renew key** replaces the key. Connected devices stay paired, the old QR
   code stops working.
-- Phone page already open? **Take photo of code** pairs without the camera app.
+- A phone that has the page open already pairs with **Take photo of code**,
+  without the camera app.
 - The page is in English or German, depending on the browser.
-- PC and phone in different networks (phone on mobile data, PC in the office)?
-  That works with a server on the internet instead of on the PC.
+- Host and device in different networks (phone on mobile data, PC in the
+  office)? That works with a server on the internet instead of on the PC.
 
 ## Security
 
@@ -69,12 +79,12 @@ qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
 | `--max-rooms` | `QRCLIP_MAX_ROOMS` | 10000 | Pairings the server holds at once |
 | `--stats` | `QRCLIP_STATS` | never | Print load figures every so many minutes |
 | `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
-| `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page at startup |
+| `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the host page at startup |
 | `--version` | – | – | Show the version |
 
-The QR code needs an address the phone can reach. The PC page offers the
-server's LAN addresses and the name `qrclip.local`; pick the network your
-phone is on.
+The QR code needs an address the other device can reach. The host page
+offers the server's LAN addresses and the name `qrclip.local`; pick the
+network that device is on.
 
 **Linux service (systemd):**
 
@@ -85,8 +95,8 @@ systemctl daemon-reload && systemctl enable --now qrclip
 ```
 
 **Proxmox container:** run as root on the Proxmox host. It creates a small
-Debian container with qrclip as a service and prints the address to open on
-the PC, so no PC has to run the server.
+Debian container with qrclip as a service and prints the address to open in
+the browser, so no PC has to run the server.
 
 ```sh
 curl -fsSLO https://codeberg.org/dahead/qrclip/raw/branch/main/deploy/proxmox.sh
@@ -100,8 +110,8 @@ Settings: `CTID`, `VERSION`, `CT_HOSTNAME`, `STORAGE` (default `local-lvm`),
 ## Server on the internet
 
 A server with a public address pairs devices that are in different
-networks, and nobody has to start a program first: open the address on the
-PC, scan, done. qrclip does not do HTTPS itself, so it runs behind a reverse
+networks, and nobody has to start a program first: open the address on one
+device, scan with the other, done. qrclip does not do HTTPS itself, so it runs behind a reverse
 proxy that does.
 
 ```sh
@@ -133,7 +143,7 @@ What the options do:
 
 - `--public-url` is the address in the QR code. The server then accepts
   connections only from pages of that address, so no other website can use
-  it as its relay. Open the PC page under that address too; a page opened as
+  it as its relay. Open the host page under that address too; a page opened as
   `http://localhost:8080` no longer connects.
 - `--trust-proxy` takes each client's address from the last entry of
   `X-Forwarded-For`, which Caddy sets by itself. Without it all clients look
@@ -148,7 +158,7 @@ What the options do:
   uploading what would be dropped, and shows on the entry that the server
   limits the data volume and about how long the transfer still takes. A
   transfer thus continues slowly instead of failing. A frame sent to several
-  phones counts once per phone. Without the option nothing is limited, which
+  devices counts once per device. Without the option nothing is limited, which
   is right in the LAN.
 - `--queue-memory 128` bounds the memory: frames wait in the server while
   the device they are for is too slow to take them, up to 16 per device.
@@ -170,7 +180,7 @@ pause). An IPv6 /64 counts as one address, and so do all people behind one
 shared address, such as an office or a mobile carrier.
 
 The server keeps nothing on disk and no pairing survives a restart; the
-pages reconnect by themselves and the PC sets its pairing up again.
+pages reconnect by themselves and the host sets its pairing up again.
 
 ## Build
 
@@ -182,11 +192,11 @@ make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TO
 
 ## Troubleshooting
 
-- The phone cannot open the link: both devices must be in the same network.
+- A device cannot open the link: it must be in the same network as the host.
   Guest Wi-Fi often isolates devices from each other.
-- The phone shows as not connected: open the link again or scan once more.
-- `qrclip.local` does not work on the phone: choose an IP address instead.
-- With `--public-url` the PC page never connects: open it under that address,
+- A device shows as not connected: open the link again or scan once more.
+- `qrclip.local` does not work on a phone: choose an IP address instead.
+- With `--public-url` the host page never connects: open it under that address,
   not as `localhost` or by IP address.
 - An entry says "the server limits the data volume": the data budget of your
   address on that server is used up. The transfer continues by itself as the

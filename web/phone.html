@@ -17,7 +17,7 @@
 
     <section id="unpaired" class="card" hidden>
       <p id="unpaired-reason" hidden></p>
-      <p data-i18n="unpaired">Not paired. Open the qrclip page on your PC and scan its QR code.</p>
+      <p data-i18n="unpaired">Not paired. Open qrclip on the device that should be the host and scan its QR code.</p>
       <div id="scan-unpaired" class="scan"></div>
     </section>
 
@@ -27,12 +27,12 @@
         <button id="unpair" type="button" class="secondary with-icon icon-only"></button>
       </div>
       <section id="away" class="card when-unpaired" hidden>
-        <p class="hint" data-i18n="pcAway">The PC is not connected right now. Is the qrclip page still open on the PC? If it shows a new QR code, scan it again.</p>
+        <p class="hint" data-i18n="pcAway">The host is not connected right now. Is the qrclip page still open there? If it shows a new QR code, scan it again.</p>
         <div id="scan-away" class="scan"></div>
       </section>
 
       <section class="card">
-        <label for="input" data-i18n="sendToPc">Send to the PC</label>
+        <label for="input" data-i18n="sendToPc">Send to the host</label>
         <textarea id="input" rows="3" placeholder="Paste or type a text …" data-i18n-placeholder="placeholderPhone"></textarea>
         <ul id="attachments" class="attachments" hidden></ul>
       <p id="error" class="error" role="alert"></p>

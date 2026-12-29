@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title data-i18n="titlePc">qrclip – PC</title>
+  <title data-i18n="titlePc">qrclip – Host</title>
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/vendor/nacl-fast.min.js"></script>
@@ -19,11 +19,11 @@
 
     <section id="pairing" class="card pairing">
       <div class="pairing-intro">
-        <h2 data-i18n="pairTitle">Share texts and files between your phone and this PC</h2>
-        <p data-i18n="scanHint">Scan the code with your phone's camera.</p>
+        <h2 data-i18n="pairTitle">This device is the host. Share texts and files with your other devices.</h2>
+        <p data-i18n="scanHint">Scan the code with your phone's camera, or open the link on another device.</p>
       </div>
       <div id="qr" class="qr" role="img" aria-label="QR code for pairing" data-i18n-aria-label="qrLabel"></div>
-      <p id="address-hint" class="hint" hidden data-i18n="addressHint">Choose the network your phone is on:</p>
+      <p id="address-hint" class="hint" hidden data-i18n="addressHint">Choose the network your other device is on:</p>
       <select id="address" hidden></select>
       <details>
         <summary data-i18n="showLink">Show link</summary>
@@ -44,7 +44,7 @@
     <ul id="devices" class="devices" hidden></ul>
 
     <section id="composer" class="card" hidden>
-      <label for="input" data-i18n="sendToPhone">Send to the phone</label>
+      <label for="input" data-i18n="sendToPhone">Send to the device</label>
       <textarea id="input" rows="3" placeholder="Type a text … (Ctrl+Enter sends)" data-i18n-placeholder="placeholderPc"></textarea>
       <ul id="attachments" class="attachments" hidden></ul>
       <p id="error" class="error" role="alert"></p>
