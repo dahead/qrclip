@@ -205,7 +205,7 @@ async fn run_session(
                 Some(Frame::Data { to, data }) => {
                     // Dropped like a frame for a stuck receiver; the sender
                     // repeats it, and by then the budget has refilled.
-                    if permit.is_overdrawn() {
+                    if permit.standing().is_held_off() {
                         counters.dropped_over_budget();
                         continue;
                     }

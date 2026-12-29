@@ -55,6 +55,24 @@ impl DataBudget {
     }
 }
 
+/// Whether a network's frames are relayed right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Clear,
+    /// Overdrawn; the refill pays the debt in this time, unless the network
+    /// spends more meanwhile.
+    HeldOff(Duration),
+}
+
+impl Standing {
+    pub fn is_held_off(self) -> bool {
+        match self {
+            Self::Clear => false,
+            Self::HeldOff(_) => true,
+        }
+    }
+}
+
 /// What one network has left of its budget. Spending may overdraw it, since
 /// a frame's cost is known only after it was relayed; the network is then
 /// held off until the refill has paid the debt.
@@ -94,10 +112,18 @@ impl Allowance {
         self.left = self.left.saturating_sub(i128::from(volume.as_bytes()));
     }
 
-    /// Whether the network has to hold off until its debt is paid.
-    pub fn is_overdrawn(&mut self, now: Instant) -> bool {
+    /// Whether the network has to hold off until its debt is paid. It is
+    /// clear again once a whole byte is left.
+    pub fn standing(&mut self, now: Instant) -> Standing {
         self.refill(now);
-        self.left <= 0
+        if self.left > 0 {
+            return Standing::Clear;
+        }
+        let owed = 1 - self.left;
+        let earning = (owed.saturating_mul(nanos(HOUR)) + self.budget - 1) / self.budget;
+        let earned_since = nanos(now.saturating_duration_since(self.refilled));
+        let wait = u64::try_from(earning - earned_since).unwrap_or(u64::MAX);
+        Standing::HeldOff(Duration::from_nanos(wait))
     }
 
     pub fn is_full(&mut self, now: Instant) -> bool {
@@ -131,7 +157,7 @@ mod tests {
         let now = Instant::now();
         let mut allowance = allowance(60, now);
         allowance.spend(Volume::mebibytes(59), now);
-        assert!(!allowance.is_overdrawn(now));
+        assert_eq!(allowance.standing(now), Standing::Clear);
     }
 
     #[test]
@@ -140,9 +166,50 @@ mod tests {
         // One MiB per minute.
         let mut allowance = allowance(60, now);
         allowance.spend(Volume::mebibytes(62), now);
-        assert!(allowance.is_overdrawn(now));
-        assert!(allowance.is_overdrawn(now + Duration::from_secs(119)));
-        assert!(!allowance.is_overdrawn(now + Duration::from_secs(121)));
+        assert!(allowance.standing(now).is_held_off());
+        assert!(
+            allowance
+                .standing(now + Duration::from_secs(119))
+                .is_held_off()
+        );
+        assert_eq!(
+            allowance.standing(now + Duration::from_secs(121)),
+            Standing::Clear
+        );
+    }
+
+    #[test]
+    fn says_exactly_how_long_the_hold_off_lasts() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(62), now);
+        let Standing::HeldOff(wait) = allowance.standing(now) else {
+            panic!("an overdrawn network is held off");
+        };
+        assert_eq!(wait.as_secs(), 120);
+        assert!(
+            allowance
+                .standing(now + wait - Duration::from_nanos(1))
+                .is_held_off()
+        );
+        assert_eq!(allowance.standing(now + wait), Standing::Clear);
+    }
+
+    #[test]
+    fn asking_in_between_does_not_move_the_end_of_the_hold_off() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(62), now);
+        let Standing::HeldOff(wait) = allowance.standing(now) else {
+            panic!("an overdrawn network is held off");
+        };
+        let later = now + Duration::from_secs(50);
+        let Standing::HeldOff(rest) = allowance.standing(later) else {
+            panic!("the debt is not paid yet");
+        };
+        // Whole nanoseconds are counted, so the two may differ by one.
+        assert!(later + rest <= now + wait);
+        assert!((now + wait).duration_since(later + rest) <= Duration::from_nanos(1));
     }
 
     #[test]
@@ -154,7 +221,7 @@ mod tests {
         assert!(!allowance.is_full(now + Duration::from_secs(29 * 60)));
         assert!(allowance.is_full(now + Duration::from_secs(31 * 60)));
         allowance.spend(Volume::mebibytes(60), now + HOUR * 5);
-        assert!(allowance.is_overdrawn(now + HOUR * 5));
+        assert!(allowance.standing(now + HOUR * 5).is_held_off());
     }
 
     #[test]
@@ -167,9 +234,12 @@ mod tests {
         let mut at = now;
         for _ in 0..10_000 {
             at += step;
-            let _ = allowance.is_overdrawn(at);
+            let _ = allowance.standing(at);
         }
-        assert!(!allowance.is_overdrawn(now + Duration::from_secs(1)));
+        assert_eq!(
+            allowance.standing(now + Duration::from_secs(1)),
+            Standing::Clear
+        );
     }
 
     #[test]

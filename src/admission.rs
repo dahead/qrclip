@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
 use crate::public_url::WebOrigin;
-use crate::traffic::{Allowance, DataBudget, Volume};
+use crate::traffic::{Allowance, DataBudget, Standing, Volume};
 
 /// Generous for an office or a mobile carrier behind one address, yet far
 /// below what the whole server holds.
@@ -267,15 +267,15 @@ pub struct Permit {
 impl Permit {
     /// Whether this connection's network used up its data budget, so its
     /// frames are not relayed for now.
-    pub fn is_overdrawn(&self) -> bool {
-        self.is_overdrawn_at(Instant::now())
+    pub fn standing(&self) -> Standing {
+        self.standing_at(Instant::now())
     }
 
-    fn is_overdrawn_at(&self, now: Instant) -> bool {
+    fn standing_at(&self, now: Instant) -> Standing {
         let mut networks = self.admission.networks();
         networks
             .allowance(self.network)
-            .is_some_and(|allowance| allowance.is_overdrawn(now))
+            .map_or(Standing::Clear, |allowance| allowance.standing(now))
     }
 
     pub fn spend(&self, volume: Volume) {
