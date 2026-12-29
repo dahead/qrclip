@@ -143,8 +143,11 @@ What the options do:
   itself.
 - `--data-budget 500` lets each client address send 500 MiB at once and
   500 MiB more over every hour. Beyond that the server drops that address's
-  frames until the budget has refilled; the pages send them again, so a
-  transfer continues slowly instead of failing. A frame sent to several
+  frames until the budget has refilled. It tells the sending page for how
+  long, so the page waits, continues at the pace of the refill instead of
+  uploading what would be dropped, and shows on the entry that the server
+  limits the data volume and about how long the transfer still takes. A
+  transfer thus continues slowly instead of failing. A frame sent to several
   phones counts once per phone. Without the option nothing is limited, which
   is right in the LAN.
 - `--queue-memory 128` bounds the memory: frames wait in the server while
@@ -185,7 +188,8 @@ make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TO
 - `qrclip.local` does not work on the phone: choose an IP address instead.
 - With `--public-url` the PC page never connects: open it under that address,
   not as `localhost` or by IP address.
-- A transfer through a server on the internet crawls: the data budget of your
-  address is used up. It continues by itself as the budget refills.
+- An entry says "the server limits the data volume": the data budget of your
+  address on that server is used up. The transfer continues by itself as the
+  budget refills, and the entry shows about how long it still takes.
 - The page keeps reconnecting behind a proxy: start qrclip with
   `--trust-proxy`, otherwise all users share the proxy's connection limit.

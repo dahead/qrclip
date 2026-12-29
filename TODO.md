@@ -46,7 +46,3 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
-- [ ] **18. Tell the sender about the data budget:** a server with
-      `--data-budget` drops a sender's frames once its budget is used up, and
-      the resend continues the transfer slowly. The page shows only slow
-      progress; it could say why and for how long.
