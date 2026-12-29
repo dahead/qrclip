@@ -7,7 +7,11 @@ fn network(text: &str) -> ClientNetwork {
 }
 
 fn admission() -> Arc<Admission> {
-    Admission::new(OriginPolicy::Any, AddressSource::Socket)
+    Admission::new(
+        OriginPolicy::Any,
+        AddressSource::Socket,
+        DataBudget::Unlimited,
+    )
 }
 
 fn origin_header(origin: &str) -> HeaderMap {
@@ -115,7 +119,11 @@ fn only_the_public_origin_is_allowed() {
 #[test]
 fn foreign_origin_is_refused_before_anything_is_counted() {
     let url = PublicUrl::parse("https://qr.example.org").expect("valid URL");
-    let admission = Admission::new(OriginPolicy::Only(url.origin()), AddressSource::Socket);
+    let admission = Admission::new(
+        OriginPolicy::Only(url.origin()),
+        AddressSource::Socket,
+        DataBudget::Unlimited,
+    );
     let socket = "192.0.2.1:50000".parse().expect("valid address");
     assert_eq!(
         admission
@@ -129,4 +137,63 @@ fn foreign_origin_is_refused_before_anything_is_counted() {
             .admit(socket, &origin_header("https://qr.example.org"))
             .is_ok()
     );
+}
+
+fn metered(mib_per_hour: u64) -> Arc<Admission> {
+    let budget = DataBudget::per_hour(Volume::mebibytes(mib_per_hour)).expect("a limited budget");
+    Admission::new(OriginPolicy::Any, AddressSource::Socket, budget)
+}
+
+#[test]
+fn without_a_budget_nothing_is_ever_held_off() {
+    let admission = admission();
+    let now = Instant::now();
+    let permit = admission
+        .admit_network(network("192.0.2.1"), now)
+        .expect("admitted");
+    permit.spend_at(Volume::mebibytes(100_000), now);
+    assert!(!permit.is_overdrawn_at(now));
+}
+
+#[test]
+fn a_network_shares_its_data_budget_across_connections() {
+    let admission = metered(60);
+    let now = Instant::now();
+    let a = network("192.0.2.1");
+    let first = admission.admit_network(a, now).expect("admitted");
+    let second = admission.admit_network(a, now).expect("admitted");
+    let other = admission
+        .admit_network(network("192.0.2.2"), now)
+        .expect("admitted");
+
+    first.spend_at(Volume::mebibytes(61), now);
+    assert!(first.is_overdrawn_at(now));
+    assert!(second.is_overdrawn_at(now));
+    assert!(!other.is_overdrawn_at(now));
+    assert!(!second.is_overdrawn_at(now + Duration::from_secs(120)));
+}
+
+#[test]
+fn a_spent_budget_outlives_the_connection() {
+    let admission = metered(60);
+    let now = Instant::now();
+    let a = network("192.0.2.1");
+    let permit = admission.admit_network(a, now).expect("admitted");
+    permit.spend_at(Volume::mebibytes(90), now);
+    drop(permit);
+
+    let back = admission.admit_network(a, now).expect("admitted");
+    assert!(back.is_overdrawn_at(now));
+}
+
+#[test]
+fn counts_open_connections() {
+    let admission = admission();
+    let now = Instant::now();
+    let one = admission.admit_network(network("192.0.2.1"), now);
+    let two = admission.admit_network(network("192.0.2.2"), now);
+    assert_eq!(admission.connection_count(), 2);
+    drop(one);
+    assert_eq!(admission.connection_count(), 1);
+    drop(two);
 }

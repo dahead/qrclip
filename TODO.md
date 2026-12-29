@@ -46,11 +46,12 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
-- [ ] **18. Data budget on a public server:** a volume limit per room and per
-      client network (some hundred MB per hour), so nobody uses the relay as a
-      free data line. Open: how the sender learns that it was held back.
-- [ ] **19. Room limit that fits the memory:** up to 16 MiB can wait per slow
-      receiver, so the 10,000 rooms the server allows are more than a small
-      machine holds. Make the limit an option or derive it from the memory.
-- [ ] **20. Counters for the operator:** rooms, connections, refused attempts
-      and relayed volume as a periodic log line, never contents or addresses.
+- [ ] **18. Tell the sender about the data budget:** a server with
+      `--data-budget` drops a sender's frames once its budget is used up, and
+      the resend continues the transfer slowly. The page shows only slow
+      progress; it could say why and for how long.
+- [ ] **19. Memory ceiling for waiting frames:** up to 16 MiB can wait per slow
+      receiver, so one client address with its 64 connections can make the
+      server hold about 1 GiB. Count the queued bytes of all rooms and drop
+      frames above a ceiling, instead of bounding the memory only through the
+      number of rooms.

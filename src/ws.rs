@@ -13,8 +13,10 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::sync::mpsc;
 
-use crate::admission::Admission;
+use crate::admission::{Admission, Permit};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
+use crate::stats::Counters;
+use crate::traffic::Volume;
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -112,6 +114,7 @@ fn parse_frame(text: &str) -> Option<Frame<'_>> {
 pub struct Endpoint {
     pub relay: Arc<Relay>,
     pub admission: Arc<Admission>,
+    pub counters: Arc<Counters>,
 }
 
 pub async fn handler(
@@ -125,8 +128,12 @@ pub async fn handler(
     // Malformed requests count as attempts as well.
     let permit = match endpoint.admission.admit(socket, &headers) {
         Ok(permit) => permit,
-        Err(refusal) => return refusal.into_response(),
+        Err(refusal) => {
+            endpoint.counters.refused(refusal);
+            return refusal.into_response();
+        }
     };
+    endpoint.counters.admitted();
     if !is_valid_id(&room) {
         return (StatusCode::BAD_REQUEST, "invalid session ID").into_response();
     }
@@ -135,10 +142,7 @@ pub async fn handler(
     }
     let role = params.role();
     ws.max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| async move {
-            run_session(socket, room, params.d, role, endpoint.relay).await;
-            drop(permit);
-        })
+        .on_upgrade(move |socket| run_session(socket, room, params.d, role, endpoint, permit))
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -161,8 +165,12 @@ async fn run_session(
     room: String,
     device: String,
     role: Role,
-    relay: Arc<Relay>,
+    endpoint: Endpoint,
+    permit: Permit,
 ) {
+    let Endpoint {
+        relay, counters, ..
+    } = endpoint;
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<Message>(OUTBOX_CAPACITY);
 
@@ -197,7 +205,19 @@ async fn run_session(
     while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
         match message {
             Message::Text(text) => match parse_frame(&text) {
-                Some(Frame::Data { to, data }) => relay.forward(&room, peer, to, data),
+                Some(Frame::Data { to, data }) => {
+                    // Dropped like a frame for a stuck receiver; the sender
+                    // repeats it, and by then the budget has refilled.
+                    if permit.is_overdrawn() {
+                        counters.dropped_over_budget();
+                        continue;
+                    }
+                    let deliveries = relay.forward(&room, peer, to, data);
+                    let volume =
+                        Volume::bytes((data.len() as u64).saturating_mul(deliveries as u64));
+                    permit.spend(volume);
+                    counters.relayed(volume);
+                }
                 Some(Frame::Capacity(n)) => relay.set_capacity(&room, peer, n),
                 Some(Frame::Remove(device)) => relay.remove_device(&room, peer, &device),
                 Some(Frame::WhenFull(when_full)) => relay.set_when_full(&room, peer, when_full),

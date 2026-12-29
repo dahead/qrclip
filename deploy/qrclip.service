@@ -7,6 +7,8 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/qrclip --listen 0.0.0.0:8080
 # Behind a reverse proxy with HTTPS, instead e.g.:
 # ExecStart=/usr/local/bin/qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy
+# On the internet, add limits and load figures in the journal, e.g.:
+#   --data-budget 500 --max-rooms 500 --stats 10
 Restart=on-failure
 DynamicUser=yes
 NoNewPrivileges=yes

@@ -13,8 +13,23 @@ use axum::extract::ws::{CloseFrame, Message};
 use serde::Serialize;
 use tokio::sync::mpsc;
 
-/// Guards against memory exhaustion by mass-created rooms.
-const MAX_ROOMS: usize = 10_000;
+/// Guards against memory exhaustion by mass-created rooms. Every connection
+/// can hold a queue of frames, so a small machine needs a lower limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomLimit(usize);
+
+impl RoomLimit {
+    /// A server without rooms would relay nothing.
+    pub fn new(rooms: usize) -> Option<Self> {
+        (rooms > 0).then_some(Self(rooms))
+    }
+}
+
+impl Default for RoomLimit {
+    fn default() -> Self {
+        Self(10_000)
+    }
+}
 /// Host plus one device: the usual pairing of PC and phone.
 pub const DEFAULT_CAPACITY: usize = 2;
 /// More devices would only multiply the PC's upload.
@@ -230,6 +245,7 @@ type Rooms = HashMap<String, Room>;
 #[derive(Default)]
 pub struct Relay {
     rooms: Mutex<Rooms>,
+    room_limit: RoomLimit,
     next_peer_id: AtomicU64,
 }
 
@@ -244,8 +260,11 @@ fn close_all(senders: Vec<PeerSender>, reason: CloseReason) {
 }
 
 impl Relay {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+    pub fn new(room_limit: RoomLimit) -> Arc<Self> {
+        Arc::new(Self {
+            room_limit,
+            ..Self::default()
+        })
     }
 
     /// A poisoned mutex only results from a panic in another thread; the map
@@ -273,7 +292,7 @@ impl Relay {
             let room_count = rooms.len();
             let entry = match rooms.get_mut(room) {
                 Some(entry) => entry,
-                None if room_count >= MAX_ROOMS => return Err(JoinError::TooManyRooms),
+                None if room_count >= self.room_limit.0 => return Err(JoinError::TooManyRooms),
                 None => rooms.entry(room.to_owned()).or_insert_with(Room::new),
             };
             entry.peers.retain(|_, peer| peer.device != device);
@@ -488,16 +507,17 @@ impl Relay {
 
     /// Sends to `to` if given and reachable, otherwise to every device the
     /// sender can reach.
-    pub fn forward(&self, room: &str, from: PeerId, to: Option<&str>, data: &str) {
+    /// Returns how many devices the frame was handed to.
+    pub fn forward(&self, room: &str, from: PeerId, to: Option<&str>, data: &str) -> usize {
         let targets: Vec<PeerSender>;
         let message;
         {
             let rooms = self.rooms();
             let Some(entry) = rooms.get(room) else {
-                return;
+                return 0;
             };
             let Some(sender) = entry.peers.get(&from) else {
-                return;
+                return 0;
             };
             message = (ServerEvent::Msg {
                 from: &sender.device,
@@ -511,12 +531,13 @@ impl Relay {
                 .collect();
         }
         let Some(message) = message else {
-            return;
+            return 0;
         };
-        for sender in targets {
-            // A full queue means the client is stuck; drop instead of blocking.
-            let _ = sender.try_send(message.clone());
-        }
+        // A full queue means the client is stuck; drop instead of blocking.
+        targets
+            .into_iter()
+            .filter(|sender| sender.try_send(message.clone()).is_ok())
+            .count()
     }
 
     /// Everyone gets their own view: the host sees all, the others only the host.
@@ -565,8 +586,7 @@ impl Relay {
         }
     }
 
-    #[cfg(test)]
-    fn room_count(&self) -> usize {
+    pub fn room_count(&self) -> usize {
         self.rooms().len()
     }
 }

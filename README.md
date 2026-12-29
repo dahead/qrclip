@@ -48,8 +48,9 @@ Details:
 ## Server
 
 ```
-qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy] [--no-mdns]
-       [--browser | --no-browser]
+qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
+       [--data-budget MIB] [--max-rooms N] [--stats MINUTES]
+       [--no-mdns] [--browser | --no-browser]
 ```
 
 | Option | Environment | Default | Purpose |
@@ -57,6 +58,9 @@ qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy] [--no-mdns]
 | `--listen` | `QRCLIP_LISTEN` | `0.0.0.0:8080` | Address to listen on |
 | `--public-url` | `QRCLIP_PUBLIC_URL` | – | Address put into the QR code |
 | `--trust-proxy` | `QRCLIP_TRUST_PROXY=1` | off | Take the client address from `X-Forwarded-For` |
+| `--data-budget` | `QRCLIP_DATA_BUDGET` | unlimited | MiB each client address may send at once and again per hour |
+| `--max-rooms` | `QRCLIP_MAX_ROOMS` | 10000 | Pairings the server holds at once |
+| `--stats` | `QRCLIP_STATS` | never | Print load figures every so many minutes |
 | `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
 | `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the PC page at startup |
 | `--version` | – | – | Show the version |
@@ -108,6 +112,26 @@ a proxy all clients would share the proxy's address and with it one limit.
 instead, which Caddy sets by itself. Use it only if every request passes the
 proxy (listen on `127.0.0.1`), because a client that reaches the server
 directly could send that header itself.
+
+**On the internet**, also bound what one client address can cost you:
+
+```sh
+qrclip --listen 127.0.0.1:8080 --public-url https://qr.example.org --trust-proxy \
+       --data-budget 500 --max-rooms 500 --stats 10
+```
+
+- `--data-budget 500` lets each client address send 500 MiB at once and
+  500 MiB more over every hour. Beyond that the server drops that address's
+  frames until the budget has refilled; the pages send them again, so a
+  transfer continues slowly instead of failing. A frame sent to several
+  phones counts once per phone.
+- `--max-rooms` bounds the memory: for every connected device up to 16 MiB
+  can wait in the server while that device is too slow to take it. Normal
+  use needs a small fraction of that.
+- `--stats 10` prints a line every 10 minutes: rooms and connections right
+  now, and for the interval the admitted and refused connections, the
+  relayed volume and the frames dropped over the data budget. It contains no
+  addresses, IDs or contents.
 
 ## Build
 

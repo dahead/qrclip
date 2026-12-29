@@ -56,7 +56,7 @@ fn last_devices(rx: &mut mpsc::Receiver<Message>) -> Vec<String> {
 
 #[tokio::test]
 async fn forwards_between_host_and_guest_and_cleans_up() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx_a, mut rx_a) = mpsc::channel(8);
     let (tx_b, mut rx_b) = mpsc::channel(8);
 
@@ -95,7 +95,7 @@ async fn forwards_between_host_and_guest_and_cleans_up() {
 
 #[test]
 fn one_to_one_by_default() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, _rx_pc) = mpsc::channel(8);
     relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, _rx_a) = mpsc::channel(8);
@@ -109,7 +109,7 @@ fn one_to_one_by_default() {
 
 #[test]
 fn keeps_a_seat_for_the_absent_host() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, _rx_a) = mpsc::channel(8);
     relay.join("r", "a", Role::Guest, tx).expect("guest");
     let (tx, _rx_b) = mpsc::channel(8);
@@ -127,7 +127,7 @@ fn keeps_a_seat_for_the_absent_host() {
 
 #[test]
 fn only_the_host_grows_the_group() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, _rx_pc) = mpsc::channel(8);
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, _rx_a) = mpsc::channel(8);
@@ -154,7 +154,7 @@ fn only_the_host_grows_the_group() {
 
 #[tokio::test]
 async fn guests_only_see_and_reach_the_host() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay
         .join(
@@ -202,7 +202,7 @@ fn close_code(msg: Option<Message>) -> u16 {
 
 #[tokio::test]
 async fn host_removes_a_device_for_good() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, mut rx_a) = mpsc::channel(16);
@@ -238,7 +238,7 @@ async fn host_removes_a_device_for_good() {
 
 #[tokio::test]
 async fn host_ends_the_pairing_for_everyone() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay.join("r", "pc", HOST, tx).expect("host");
     let (tx, mut rx_a) = mpsc::channel(16);
@@ -261,7 +261,7 @@ async fn host_ends_the_pairing_for_everyone() {
 
 #[tokio::test]
 async fn same_device_replaces_its_old_connection() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx_pc, mut rx_pc) = mpsc::channel(8);
     let (tx_old, mut rx_old) = mpsc::channel(8);
     let (tx_new, mut rx_new) = mpsc::channel(8);
@@ -293,7 +293,7 @@ async fn same_device_replaces_its_old_connection() {
 
 #[tokio::test]
 async fn a_full_room_lets_devices_knock_when_the_host_asks_for_it() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, mut rx_a) = mpsc::channel(16);
@@ -338,7 +338,7 @@ async fn a_full_room_lets_devices_knock_when_the_host_asks_for_it() {
 
 #[tokio::test]
 async fn knocking_ends_when_the_host_denies_it_or_turns_it_off() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, mut rx_pc) = mpsc::channel(16);
     let pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, _rx_a) = mpsc::channel(16);
@@ -377,7 +377,7 @@ async fn knocking_ends_when_the_host_denies_it_or_turns_it_off() {
 
 #[tokio::test]
 async fn a_returning_host_learns_who_is_waiting() {
-    let relay = Relay::new();
+    let relay = Relay::new(RoomLimit::default());
     let (tx, _rx) = mpsc::channel(16);
     let old_pc = relay.join("r", "pc", ASKING_HOST, tx).expect("host");
     let (tx, _rx_a) = mpsc::channel(16);

@@ -3,6 +3,9 @@ use std::net::SocketAddr;
 
 use crate::client::AddressSource;
 use crate::public_url::{InvalidPublicUrl, PublicUrl};
+use crate::relay::RoomLimit;
+use crate::stats::StatsInterval;
+use crate::traffic::{DataBudget, Volume};
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:8080";
 
@@ -11,6 +14,7 @@ qrclip - send text and files from a smartphone to a PC via QR code pairing
 
 Usage:
   qrclip [--listen ADDRESS:PORT] [--public-url URL] [--trust-proxy]
+         [--data-budget MIB] [--max-rooms N] [--stats MINUTES]
          [--no-mdns] [--browser | --no-browser]
 
 Options:
@@ -24,6 +28,14 @@ Options:
                           the X-Forwarded-For header. Only behind a reverse proxy
                           that sets it and that every request passes.
                           Environment variable: QRCLIP_TRUST_PROXY=1
+  --data-budget MIB       Data each client address may send at once and again
+                          over every hour, in MiB; beyond it transfers continue
+                          only as fast as it refills (default: unlimited)
+                          Environment variable: QRCLIP_DATA_BUDGET
+  --max-rooms N           Pairings the server holds at once (default: 10000)
+                          Environment variable: QRCLIP_MAX_ROOMS
+  --stats MINUTES         Print load figures at this interval (default: never)
+                          Environment variable: QRCLIP_STATS
   --no-mdns               Do not announce the server in the LAN as qrclip.local
   --browser, --no-browser Open the PC page in the browser on startup or not
                           (default: yes on Windows, no elsewhere)
@@ -43,6 +55,9 @@ pub struct Config {
     pub listen: SocketAddr,
     pub public_url: Option<PublicUrl>,
     pub address_source: AddressSource,
+    pub data_budget: DataBudget,
+    pub room_limit: RoomLimit,
+    pub stats: Option<StatsInterval>,
     pub lan_announcement: LanAnnouncement,
     pub open_browser: bool,
 }
@@ -56,6 +71,7 @@ pub enum ConfigError {
     InvalidListen(String),
     InvalidPublicUrl(String),
     InvalidTrustProxy(String),
+    InvalidAmount { option: &'static str, value: String },
 }
 
 impl fmt::Display for ConfigError {
@@ -68,6 +84,9 @@ impl fmt::Display for ConfigError {
             Self::InvalidListen(v) => write!(f, "invalid listen address: {v}"),
             Self::InvalidPublicUrl(v) => {
                 write!(f, "invalid public URL (expected http:// or https://): {v}")
+            }
+            Self::InvalidAmount { option, value } => {
+                write!(f, "{option} expects a whole number above 0: {value}")
             }
             Self::InvalidTrustProxy(v) => {
                 write!(f, "invalid QRCLIP_TRUST_PROXY (expected 1 or 0): {v}")
@@ -83,6 +102,9 @@ impl Config {
     pub fn from_env_and_args() -> Result<Self, ConfigError> {
         let mut listen = std::env::var("QRCLIP_LISTEN").ok();
         let mut public_url = std::env::var("QRCLIP_PUBLIC_URL").ok();
+        let mut data_budget = std::env::var("QRCLIP_DATA_BUDGET").ok();
+        let mut max_rooms = std::env::var("QRCLIP_MAX_ROOMS").ok();
+        let mut stats = std::env::var("QRCLIP_STATS").ok();
         let mut address_source = match std::env::var("QRCLIP_TRUST_PROXY") {
             Ok(value) => address_source_from_env(value)?,
             Err(_) => AddressSource::Socket,
@@ -102,6 +124,13 @@ impl Config {
                     public_url = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
                 }
                 "--trust-proxy" => address_source = AddressSource::ProxyHeader,
+                "--data-budget" => {
+                    data_budget = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
+                }
+                "--max-rooms" => {
+                    max_rooms = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
+                }
+                "--stats" => stats = Some(args.next().ok_or(ConfigError::MissingValue(arg))?),
                 "--no-mdns" => lan_announcement = LanAnnouncement::Silent,
                 "--browser" => open_browser = true,
                 "--no-browser" => open_browser = false,
@@ -119,13 +148,41 @@ impl Config {
             .transpose()
             .map_err(|InvalidPublicUrl(raw)| ConfigError::InvalidPublicUrl(raw))?;
 
+        let data_budget = amount("--data-budget", data_budget, |mib| {
+            DataBudget::per_hour(Volume::mebibytes(mib))
+        })?
+        .unwrap_or_default();
+        let room_limit = amount("--max-rooms", max_rooms, |rooms| {
+            RoomLimit::new(usize::try_from(rooms).ok()?)
+        })?
+        .unwrap_or_default();
+        let stats = amount("--stats", stats, StatsInterval::minutes)?;
+
         Ok(Self {
             listen,
             public_url,
             address_source,
+            data_budget,
+            room_limit,
+            stats,
             lan_announcement,
             open_browser,
         })
+    }
+}
+
+/// An option that was not given stays absent; one that was given must be valid.
+fn amount<T>(
+    option: &'static str,
+    raw: Option<String>,
+    build: impl Fn(u64) -> Option<T>,
+) -> Result<Option<T>, ConfigError> {
+    let Some(value) = raw.filter(|v| !v.trim().is_empty()) else {
+        return Ok(None);
+    };
+    match value.trim().parse().ok().and_then(build) {
+        Some(built) => Ok(Some(built)),
+        None => Err(ConfigError::InvalidAmount { option, value }),
     }
 }
 

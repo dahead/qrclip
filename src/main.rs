@@ -8,6 +8,8 @@ mod instance;
 mod mdns;
 mod public_url;
 mod relay;
+mod stats;
+mod traffic;
 mod ws;
 
 use std::io::ErrorKind;
@@ -26,6 +28,7 @@ use info::{InfoState, VERSION};
 use instance::Occupant;
 use mdns::Announcement;
 use relay::Relay;
+use stats::Counters;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -85,9 +88,18 @@ async fn run(config: Config) -> std::io::Result<()> {
         None => OriginPolicy::Any,
     };
     let endpoint = ws::Endpoint {
-        relay: Relay::new(),
-        admission: Admission::new(origin_policy, config.address_source),
+        relay: Relay::new(config.room_limit),
+        admission: Admission::new(origin_policy, config.address_source, config.data_budget),
+        counters: Counters::new(),
     };
+    if let Some(interval) = config.stats {
+        tokio::spawn(stats::report(
+            interval,
+            Arc::clone(&endpoint.counters),
+            Arc::clone(&endpoint.relay),
+            Arc::clone(&endpoint.admission),
+        ));
+    }
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
         port,

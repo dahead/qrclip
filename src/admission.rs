@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
 use crate::public_url::WebOrigin;
+use crate::traffic::{Allowance, DataBudget, Volume};
 
 /// Generous for an office or a mobile carrier behind one address, yet far
 /// below what the whole server holds.
@@ -45,6 +46,23 @@ pub enum Refusal {
     ForeignOrigin,
     TooManyAttempts,
     TooManyConnections,
+}
+
+impl Refusal {
+    pub const ALL: [Self; 3] = [
+        Self::ForeignOrigin,
+        Self::TooManyAttempts,
+        Self::TooManyConnections,
+    ];
+
+    /// What the client had too much of, or got wrong.
+    pub fn cause(self) -> &'static str {
+        match self {
+            Self::ForeignOrigin => "origin",
+            Self::TooManyAttempts => "attempts",
+            Self::TooManyConnections => "connections",
+        }
+    }
 }
 
 impl IntoResponse for Refusal {
@@ -109,13 +127,16 @@ impl AttemptBudget {
 struct Usage {
     connections: usize,
     attempts: AttemptBudget,
+    /// Absent when the operator set no data budget.
+    allowance: Option<Allowance>,
 }
 
 impl Usage {
-    fn new(now: Instant) -> Self {
+    fn new(data_budget: DataBudget, now: Instant) -> Self {
         Self {
             connections: 0,
             attempts: AttemptBudget::full(now),
+            allowance: data_budget.allowance(now),
         }
     }
 
@@ -136,7 +157,12 @@ impl Usage {
 
     /// Nothing would be lost by forgetting this network.
     fn is_idle(&mut self, now: Instant) -> bool {
-        self.connections == 0 && self.attempts.is_full(now)
+        self.connections == 0
+            && self.attempts.is_full(now)
+            && self
+                .allowance
+                .as_mut()
+                .is_none_or(|allowance| allowance.is_full(now))
     }
 }
 
@@ -145,6 +171,7 @@ struct Networks {
     /// Size at which idle networks are swept out. It doubles with the busy
     /// ones, so sweeping stays cheap however many networks there are.
     sweep_at: usize,
+    data_budget: DataBudget,
 }
 
 impl Networks {
@@ -153,10 +180,15 @@ impl Networks {
             self.usage.retain(|_, usage| !usage.is_idle(now));
             self.sweep_at = (self.usage.len() * 2).max(MIN_SWEEP_SIZE);
         }
+        let data_budget = self.data_budget;
         self.usage
             .entry(network)
-            .or_insert_with(|| Usage::new(now))
+            .or_insert_with(|| Usage::new(data_budget, now))
             .open_connection(now)
+    }
+
+    fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
+        self.usage.get_mut(&network)?.allowance.as_mut()
     }
 
     fn close_connection(&mut self, network: ClientNetwork) {
@@ -173,13 +205,18 @@ pub struct Admission {
 }
 
 impl Admission {
-    pub fn new(origin_policy: OriginPolicy, address_source: AddressSource) -> Arc<Self> {
+    pub fn new(
+        origin_policy: OriginPolicy,
+        address_source: AddressSource,
+        data_budget: DataBudget,
+    ) -> Arc<Self> {
         Arc::new(Self {
             origin_policy,
             address_source,
             networks: Mutex::new(Networks {
                 usage: HashMap::new(),
                 sweep_at: MIN_SWEEP_SIZE,
+                data_budget,
             }),
         })
     }
@@ -188,6 +225,11 @@ impl Admission {
     /// counters stay usable, so they are used anyway.
     fn networks(&self) -> MutexGuard<'_, Networks> {
         self.networks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn connection_count(&self) -> usize {
+        let networks = self.networks();
+        networks.usage.values().map(|usage| usage.connections).sum()
     }
 
     pub fn admit(
@@ -220,6 +262,31 @@ impl Admission {
 pub struct Permit {
     admission: Arc<Admission>,
     network: ClientNetwork,
+}
+
+impl Permit {
+    /// Whether this connection's network used up its data budget, so its
+    /// frames are not relayed for now.
+    pub fn is_overdrawn(&self) -> bool {
+        self.is_overdrawn_at(Instant::now())
+    }
+
+    fn is_overdrawn_at(&self, now: Instant) -> bool {
+        let mut networks = self.admission.networks();
+        networks
+            .allowance(self.network)
+            .is_some_and(|allowance| allowance.is_overdrawn(now))
+    }
+
+    pub fn spend(&self, volume: Volume) {
+        self.spend_at(volume, Instant::now());
+    }
+
+    fn spend_at(&self, volume: Volume, now: Instant) {
+        if let Some(allowance) = self.admission.networks().allowance(self.network) {
+            allowance.spend(volume, now);
+        }
+    }
 }
 
 impl Drop for Permit {
