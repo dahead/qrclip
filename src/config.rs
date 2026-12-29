@@ -2,6 +2,7 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use crate::client::AddressSource;
+use crate::occupancy::RoomsPerNetwork;
 use crate::public_url::{InvalidPublicUrl, PublicUrl};
 use crate::queue::MemoryCeiling;
 use crate::relay::RoomLimit;
@@ -16,7 +17,7 @@ qrclip - send text and files from a smartphone to a PC via QR code pairing
 Usage:
   qrclip [--listen ADDRESS:PORT] [--public-url URL] [--trust-proxy]
          [--data-budget MIB] [--queue-memory MIB] [--max-rooms N]
-         [--stats MINUTES]
+         [--max-rooms-per-address N] [--stats MINUTES]
          [--no-mdns] [--browser | --no-browser]
 
 Options:
@@ -40,6 +41,10 @@ Options:
                           Environment variable: QRCLIP_QUEUE_MEMORY
   --max-rooms N           Pairings the server holds at once (default: 10000)
                           Environment variable: QRCLIP_MAX_ROOMS
+  --max-rooms-per-address N
+                          Pairings each client address may hold open at once,
+                          at least 2 (default: a fiftieth of --max-rooms)
+                          Environment variable: QRCLIP_MAX_ROOMS_PER_ADDRESS
   --stats MINUTES         Print load figures at this interval (default: never)
                           Environment variable: QRCLIP_STATS
   --no-mdns               Do not announce the server in the LAN as qrclip.local
@@ -64,6 +69,7 @@ pub struct Config {
     pub data_budget: DataBudget,
     pub memory_ceiling: MemoryCeiling,
     pub room_limit: RoomLimit,
+    pub rooms_per_network: RoomsPerNetwork,
     pub stats: Option<StatsInterval>,
     pub lan_announcement: LanAnnouncement,
     pub open_browser: bool,
@@ -112,6 +118,7 @@ impl Config {
         let mut data_budget = std::env::var("QRCLIP_DATA_BUDGET").ok();
         let mut queue_memory = std::env::var("QRCLIP_QUEUE_MEMORY").ok();
         let mut max_rooms = std::env::var("QRCLIP_MAX_ROOMS").ok();
+        let mut rooms_per_address = std::env::var("QRCLIP_MAX_ROOMS_PER_ADDRESS").ok();
         let mut stats = std::env::var("QRCLIP_STATS").ok();
         let mut address_source = match std::env::var("QRCLIP_TRUST_PROXY") {
             Ok(value) => address_source_from_env(value)?,
@@ -141,6 +148,9 @@ impl Config {
                 "--max-rooms" => {
                     max_rooms = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
                 }
+                "--max-rooms-per-address" => {
+                    rooms_per_address = Some(args.next().ok_or(ConfigError::MissingValue(arg))?);
+                }
                 "--stats" => stats = Some(args.next().ok_or(ConfigError::MissingValue(arg))?),
                 "--no-mdns" => lan_announcement = LanAnnouncement::Silent,
                 "--browser" => open_browser = true,
@@ -169,6 +179,10 @@ impl Config {
             RoomLimit::new(usize::try_from(rooms).ok()?)
         })?
         .unwrap_or_default();
+        let rooms_per_network = amount("--max-rooms-per-address", rooms_per_address, |rooms| {
+            RoomsPerNetwork::new(usize::try_from(rooms).ok()?)
+        })?
+        .unwrap_or_else(|| room_limit.per_network());
         let stats = amount("--stats", stats, StatsInterval::minutes)?;
 
         Ok(Self {
@@ -178,6 +192,7 @@ impl Config {
             data_budget,
             memory_ceiling,
             room_limit,
+            rooms_per_network,
             stats,
             lan_announcement,
             open_browser,

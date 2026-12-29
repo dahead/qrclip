@@ -7,6 +7,7 @@ use axum::extract::ws::Message;
 
 use super::{JoinError, PeerId, ServerEvent};
 use crate::credential::{HostSecret, PairingProof};
+use crate::occupancy::RoomClaim;
 use crate::queue::PeerSender;
 
 /// Host plus one device: the usual pairing of PC and phone.
@@ -93,10 +94,12 @@ pub struct Room {
     /// Device IDs the host removed; they are refused for as long as the room
     /// exists.
     removed: HashSet<String>,
+    /// Frees the opener's place once the room is gone.
+    _claim: RoomClaim,
 }
 
 impl Room {
-    pub fn new(proof: PairingProof) -> Self {
+    pub fn new(proof: PairingProof, claim: RoomClaim) -> Self {
         Self {
             proof,
             host_claim: None,
@@ -105,6 +108,7 @@ impl Room {
             when_full: WhenFull::default(),
             capacity: DEFAULT_CAPACITY,
             removed: HashSet::new(),
+            _claim: claim,
         }
     }
 

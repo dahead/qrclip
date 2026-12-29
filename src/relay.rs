@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::credential::PairingProof;
+use crate::occupancy::{RoomShare, RoomsPerNetwork};
 use crate::queue::PeerSender;
 
 mod event;
@@ -25,9 +26,18 @@ pub use room::{DEFAULT_CAPACITY, Role, WhenFull};
 pub struct RoomLimit(usize);
 
 impl RoomLimit {
+    /// Leaves a network enough rooms for an office, while filling the server
+    /// takes more addresses than one person usually has.
+    const NETWORKS_TO_FILL_IT: usize = 50;
+
     /// A server without rooms would relay nothing.
     pub fn new(rooms: usize) -> Option<Self> {
         (rooms > 0).then_some(Self(rooms))
+    }
+
+    /// What one client network gets of it unless the operator says otherwise.
+    pub fn per_network(self) -> RoomsPerNetwork {
+        RoomsPerNetwork::new(self.0 / Self::NETWORKS_TO_FILL_IT).unwrap_or(RoomsPerNetwork::MIN)
     }
 }
 
@@ -42,6 +52,8 @@ pub type PeerId = u64;
 #[derive(Debug, PartialEq, Eq)]
 pub enum JoinError {
     TooManyRooms,
+    /// The server has room left, but not for the network of this client.
+    TooManyRoomsOfNetwork,
     RoomFull,
     Removed,
     /// The session ID is right, but not the proof of holding its key.
@@ -80,8 +92,8 @@ impl Relay {
         self.rooms.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The first to arrive opens the room. A device that has to knock gets an
-    /// ID as well.
+    /// The first to arrive opens the room on its network's account, everyone
+    /// after joins it for free. A device that has to knock gets an ID as well.
     pub fn join(
         &self,
         room: &str,
@@ -89,6 +101,7 @@ impl Relay {
         proof: &PairingProof,
         role: Role,
         sender: PeerSender,
+        room_share: &RoomShare,
     ) -> Result<PeerId, JoinError> {
         let id = self.next_peer_id.fetch_add(1, Ordering::Relaxed);
         let changes = {
@@ -98,9 +111,12 @@ impl Relay {
                 Some(entry) if entry.opens_to(proof) => entry,
                 Some(_) => return Err(JoinError::NotPaired),
                 None if room_count >= self.room_limit.0 => return Err(JoinError::TooManyRooms),
-                None => rooms
-                    .entry(room.to_owned())
-                    .or_insert_with(|| Room::new(proof.clone())),
+                None => {
+                    let claim = room_share.open().ok_or(JoinError::TooManyRoomsOfNetwork)?;
+                    rooms
+                        .entry(room.to_owned())
+                        .or_insert_with(|| Room::new(proof.clone(), claim))
+                }
             };
             entry.enter(id, device, role, sender)?
         };
@@ -236,3 +252,9 @@ mod tests;
 
 #[cfg(test)]
 mod claim_tests;
+
+#[cfg(test)]
+mod knock_tests;
+
+#[cfg(test)]
+mod limit_tests;

@@ -97,6 +97,7 @@ async fn run(config: Config) -> std::io::Result<()> {
         admission: Admission::new(
             origin_policy,
             config.address_source,
+            config.rooms_per_network,
             config.data_budget,
             Arc::clone(&memory),
         ),

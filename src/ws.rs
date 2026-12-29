@@ -234,7 +234,7 @@ async fn run_session(
     };
     let (tx, mut rx) = peer_queue(permit.memory_share());
 
-    let peer = match relay.join(&room, &device, &proof, role, tx) {
+    let peer = match relay.join(&room, &device, &proof, role, tx, permit.room_share()) {
         Ok(peer) => peer,
         Err(err) => {
             let _ = sink.send(CloseReason::from(err).to_message()).await;

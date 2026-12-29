@@ -71,7 +71,8 @@ Details:
 
 ```
 qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
-       [--data-budget MIB] [--queue-memory MIB] [--max-rooms N] [--stats MINUTES]
+       [--data-budget MIB] [--queue-memory MIB] [--max-rooms N]
+       [--max-rooms-per-address N] [--stats MINUTES]
        [--no-mdns] [--browser | --no-browser]
 ```
 
@@ -83,6 +84,7 @@ qrclip [--listen ADDR:PORT] [--public-url URL] [--trust-proxy]
 | `--data-budget` | `QRCLIP_DATA_BUDGET` | unlimited | MiB each client address may send at once and again per hour |
 | `--queue-memory` | `QRCLIP_QUEUE_MEMORY` | 256 | MiB for frames waiting for slow devices, all pairings together |
 | `--max-rooms` | `QRCLIP_MAX_ROOMS` | 10000 | Pairings the server holds at once |
+| `--max-rooms-per-address` | `QRCLIP_MAX_ROOMS_PER_ADDRESS` | a fiftieth of `--max-rooms` | Pairings each client address may hold open at once, at least 2 |
 | `--stats` | `QRCLIP_STATS` | never | Print load figures every so many minutes |
 | `--no-mdns` | – | off | Do not announce the server as `qrclip.local` |
 | `--browser`, `--no-browser` | – | on for Windows, off elsewhere | Open the host page at startup |
@@ -176,7 +178,13 @@ What the options do:
   for everyone. At the ceiling further frames are dropped and the pages
   send them again, so set it to what the machine can spare.
 - `--max-rooms 500` bounds the number of pairings; further ones are refused
-  while the server is full.
+  while the server is full. So that one client cannot fill it, each client
+  address may hold only a fiftieth of them open, here 10 (at least 2), and
+  `--max-rooms-per-address` sets another number. A pairing counts for the
+  address that opened it, usually the host's, until everyone has left it;
+  joining one is free. Raise the number if many hosts share one address, such
+  as an office. A page that is refused keeps trying and gets in as soon as a
+  place is free.
 - `--stats 10` prints a line every 10 minutes: rooms and connections right
   now and the memory taken by waiting frames, and for the interval the
   admitted and refused connections, the relayed volume, the frames

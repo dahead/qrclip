@@ -61,7 +61,7 @@ impl CloseReason {
 impl From<JoinError> for CloseReason {
     fn from(err: JoinError) -> Self {
         match err {
-            JoinError::TooManyRooms => Self::Busy,
+            JoinError::TooManyRooms | JoinError::TooManyRoomsOfNetwork => Self::Busy,
             JoinError::RoomFull => Self::RoomFull,
             JoinError::Removed => Self::Removed,
             JoinError::NotPaired | JoinError::NotTheHost => Self::Refused,

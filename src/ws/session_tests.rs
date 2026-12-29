@@ -9,6 +9,7 @@ use axum::routing::get;
 use super::*;
 use crate::admission::OriginPolicy;
 use crate::client::AddressSource;
+use crate::occupancy::RoomsPerNetwork;
 use crate::queue::{MemoryCeiling, QueueMemory};
 use crate::relay::RoomLimit;
 use crate::traffic::DataBudget;
@@ -19,12 +20,13 @@ const DEVICE: &str = "DDDDDDDDDDDDDDDDDDDDDD";
 /// a connection in time.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-async fn serve(data_budget: DataBudget) -> SocketAddr {
+async fn serve(rooms: RoomsPerNetwork, data_budget: DataBudget) -> SocketAddr {
     let endpoint = Endpoint {
         relay: Relay::new(RoomLimit::default()),
         admission: Admission::new(
             OriginPolicy::Any,
             AddressSource::Socket,
+            rooms,
             data_budget,
             QueueMemory::new(MemoryCeiling::default()),
         ),
@@ -49,12 +51,12 @@ async fn serve(data_budget: DataBudget) -> SocketAddr {
 struct RawClient(TcpStream);
 
 impl RawClient {
-    fn connect(server: SocketAddr) -> Self {
+    fn connect(server: SocketAddr, room: &str) -> Self {
         let mut socket = TcpStream::connect(server).expect("connects");
         socket.set_read_timeout(Some(PATIENCE)).expect("timeout");
         write!(
             socket,
-            "GET /ws/{ROOM}?d={DEVICE} HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
+            "GET /ws/{room}?d={DEVICE} HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\n\
              Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
              Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n"
         )
@@ -93,6 +95,16 @@ impl RawClient {
         self.0.write_all(text).is_ok()
     }
 
+    /// The code the server ends the connection with, if that is the first
+    /// thing it says.
+    fn close_code(&mut self) -> Option<u16> {
+        const FINAL_CLOSE: u8 = 0x88;
+        let mut start = [0; 4];
+        self.0.read_exact(&mut start).ok()?;
+        let [kind, _length, high, low] = start;
+        (kind == FINAL_CLOSE).then_some(u16::from_be_bytes([high, low]))
+    }
+
     /// Whether the server ends the connection before patience runs out.
     fn is_dropped(&mut self) -> bool {
         let mut rest = Vec::new();
@@ -105,8 +117,8 @@ impl RawClient {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn refuses_an_oversized_frame_before_its_content_arrives() {
-    let server = serve(DataBudget::Unlimited).await;
-    let mut client = RawClient::connect(server);
+    let server = serve(RoomsPerNetwork::MIN, DataBudget::Unlimited).await;
+    let mut client = RawClient::connect(server, ROOM);
     client.announce_text(MAX_MESSAGE_BYTES + 1);
     assert!(client.is_dropped());
 }
@@ -115,9 +127,9 @@ async fn refuses_an_oversized_frame_before_its_content_arrives() {
 async fn ends_a_connection_that_uploads_on_during_a_hold_off() {
     const FAR_TOO_MANY: usize = 100;
     let budget = DataBudget::per_hour(Volume::mebibytes(1)).expect("a limited budget");
-    let server = serve(budget).await;
+    let server = serve(RoomsPerNetwork::MIN, budget).await;
     // Alone in its room, so nothing it sends goes anywhere.
-    let mut client = RawClient::connect(server);
+    let mut client = RawClient::connect(server, ROOM);
     client.introduce();
     let frame = vec![b'A'; MAX_MESSAGE_BYTES];
     let taken = (0..FAR_TOO_MANY)
@@ -125,4 +137,20 @@ async fn ends_a_connection_that_uploads_on_during_a_hold_off() {
         .count();
     assert!(taken < FAR_TOO_MANY);
     assert!(client.is_dropped());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_at_its_room_limit_opens_no_further_room() {
+    const SERVER_BUSY: u16 = 4003;
+    let rooms = ["A", "B", "C"].map(|letter| letter.repeat(ID_LEN));
+    let server = serve(RoomsPerNetwork::MIN, DataBudget::Unlimited).await;
+    let mut clients = rooms.map(|room| {
+        let mut client = RawClient::connect(server, &room);
+        client.introduce();
+        let refused_with = client.close_code();
+        (client, refused_with)
+    });
+    let refused = clients.each_ref().map(|(_, code)| *code);
+    assert_eq!(refused, [None, None, Some(SERVER_BUSY)]);
+    assert!(clients[2].0.is_dropped());
 }

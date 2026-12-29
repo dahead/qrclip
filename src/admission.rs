@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
-use crate::occupancy::{ConnectionClaim, Occupancy};
+use crate::occupancy::{ConnectionClaim, Occupancy, RoomShare, RoomsPerNetwork};
 use crate::public_url::WebOrigin;
 use crate::queue::{MemoryShare, QueueMemory};
 use crate::traffic::{Allowance, DataBudget, Standing, Volume};
@@ -133,9 +133,14 @@ struct Usage {
 }
 
 impl Usage {
-    fn new(data_budget: DataBudget, memory: MemoryShare, now: Instant) -> Self {
+    fn new(
+        rooms: RoomsPerNetwork,
+        data_budget: DataBudget,
+        memory: MemoryShare,
+        now: Instant,
+    ) -> Self {
         Self {
-            occupancy: Occupancy::new(),
+            occupancy: Occupancy::new(rooms),
             attempts: AttemptBudget::full(now),
             allowance: data_budget.allowance(now),
             memory,
@@ -152,6 +157,7 @@ impl Usage {
             .ok_or(Refusal::TooManyConnections)?;
         Ok(Admitted {
             _connection: connection,
+            rooms: self.occupancy.room_share(),
             memory: self.memory.clone(),
         })
     }
@@ -170,7 +176,8 @@ impl Usage {
 /// What a new connection gets from its network.
 struct Admitted {
     _connection: ConnectionClaim,
-    /// Shared with the network's other connections.
+    // Both shared with the network's other connections.
+    rooms: RoomShare,
     memory: MemoryShare,
 }
 
@@ -179,6 +186,7 @@ struct Networks {
     /// Size at which idle networks are swept out. It doubles with the busy
     /// ones, so sweeping stays cheap however many networks there are.
     sweep_at: usize,
+    rooms_per_network: RoomsPerNetwork,
     data_budget: DataBudget,
     queue_memory: Arc<QueueMemory>,
 }
@@ -195,7 +203,10 @@ impl Networks {
         }
         self.usage
             .entry(network)
-            .or_insert_with(|| Usage::new(self.data_budget, self.queue_memory.share(), now))
+            .or_insert_with(|| {
+                let memory = self.queue_memory.share();
+                Usage::new(self.rooms_per_network, self.data_budget, memory, now)
+            })
             .open_connection(now)
     }
 
@@ -214,6 +225,7 @@ impl Admission {
     pub fn new(
         origin_policy: OriginPolicy,
         address_source: AddressSource,
+        rooms_per_network: RoomsPerNetwork,
         data_budget: DataBudget,
         queue_memory: Arc<QueueMemory>,
     ) -> Arc<Self> {
@@ -223,6 +235,7 @@ impl Admission {
             networks: Mutex::new(Networks {
                 usage: HashMap::new(),
                 sweep_at: MIN_SWEEP_SIZE,
+                rooms_per_network,
                 data_budget,
                 queue_memory,
             }),
@@ -279,6 +292,11 @@ pub struct Permit {
 }
 
 impl Permit {
+    /// The rooms this connection may open.
+    pub fn room_share(&self) -> &RoomShare {
+        &self.admitted.rooms
+    }
+
     /// Where the frames waiting for this connection find their memory.
     pub fn memory_share(&self) -> MemoryShare {
         self.admitted.memory.clone()

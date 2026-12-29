@@ -5,6 +5,7 @@ use axum::extract::ws::Message;
 use crate::occupancy::MAX_CONNECTIONS_PER_NETWORK;
 use crate::public_url::PublicUrl;
 use crate::queue::{MemoryCeiling, peer_queue};
+use crate::relay::RoomLimit;
 
 fn network(text: &str) -> ClientNetwork {
     ClientNetwork::of(text.parse().expect("valid address"))
@@ -18,6 +19,7 @@ fn admission() -> Arc<Admission> {
     Admission::new(
         OriginPolicy::Any,
         AddressSource::Socket,
+        RoomLimit::default().per_network(),
         DataBudget::Unlimited,
         plenty_of_memory(),
     )
@@ -111,6 +113,26 @@ fn forgets_idle_networks() {
 }
 
 #[test]
+fn remembers_a_network_while_a_room_it_opened_exists() {
+    let admission = admission();
+    let now = Instant::now();
+    let opener = network("192.0.2.1");
+    let permit = admission.admit_network(opener, now).expect("admitted");
+    let room = permit.room_share().open().expect("a room");
+    drop(permit);
+
+    let later = now + AttemptBudget::REFILL_EVERY * 2;
+    let idle = |admission: &Admission| {
+        let mut networks = admission.networks();
+        let usage = networks.usage.get_mut(&opener).expect("known network");
+        usage.is_idle(later)
+    };
+    assert!(!idle(&admission));
+    drop(room);
+    assert!(idle(&admission));
+}
+
+#[test]
 fn any_origin_is_allowed_without_a_public_address() {
     assert!(OriginPolicy::Any.allows(&HeaderMap::new()));
     assert!(OriginPolicy::Any.allows(&origin_header("http://192.168.1.5:8080")));
@@ -131,6 +153,7 @@ fn foreign_origin_is_refused_before_anything_is_counted() {
     let admission = Admission::new(
         OriginPolicy::Only(url.origin()),
         AddressSource::Socket,
+        RoomLimit::default().per_network(),
         DataBudget::Unlimited,
         plenty_of_memory(),
     );
@@ -154,6 +177,7 @@ fn metered(mib_per_hour: u64) -> Arc<Admission> {
     Admission::new(
         OriginPolicy::Any,
         AddressSource::Socket,
+        RoomLimit::default().per_network(),
         budget,
         plenty_of_memory(),
     )
