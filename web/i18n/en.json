@@ -98,5 +98,8 @@
   "knockAllow": "Allow",
   "knockDeny": "Deny",
   "knockNoRoom": "The pairing has reached its maximum of {max} devices.",
-  "renewKeyAsk": "Renew key?"
+  "renewKeyAsk": "Renew key?",
+  "entryLimitedSoon": "the server limits the data volume – less than a minute left",
+  "entryLimitedMinutes": "the server limits the data volume – about {minutes} min left",
+  "entryLimitedHours": "the server limits the data volume – about {hours} h left"
 }

@@ -55,6 +55,10 @@ const REJOIN_GRACE_MS = 2000;
  *  - "progress" { id, acked, total }  parts of an own text that arrived
  *  - "delivery" { id, delivered, total }  how many targets have it completely
  *  - "ack"   { id }             own text arrived at all targets
+ *  - "forecast" { arrivals }    the server limits this sender's data volume:
+ *                               arrivals is [{ id, at }], when each waiting
+ *                               own message will about have arrived (ms
+ *                               since the epoch)
  *  - "error" { file }           something received was unreadable (file: it was a file)
  */
 export class Channel extends EventTarget {
@@ -253,6 +257,7 @@ export class Channel extends EventTarget {
   /** Takes own messages that are not delivered yet out of the queue. */
   cancel(ids) {
     for (const id of ids) this.#outbox.cancel(id);
+    this.#emitForecast();
   }
 
   /**
@@ -267,11 +272,19 @@ export class Channel extends EventTarget {
     if (text) encoded.push(await encodeText(text));
     for (const file of files) encoded.push(await encodeFile(file));
     const group = randomId();
-    return encoded.map(({ z, bytes, file = null }, i) => {
+    const ids = encoded.map(({ z, bytes, file = null }, i) => {
       const id = randomId();
       this.#outbox.add(id, z, splitParts(bytes), { file, group: { id: group, i, n: encoded.length } });
       return id;
     });
+    this.#emitForecast();
+    return ids;
+  }
+
+  /** Nothing to say while the server does not limit this sender. */
+  #emitForecast() {
+    const arrivals = this.#outbox.forecast();
+    if (arrivals.length > 0) this.#emit("forecast", { arrivals });
   }
 
   #sendControl(frame) {
@@ -305,7 +318,10 @@ export class Channel extends EventTarget {
       this.#blocked = "knocking";
       this.#emitState(true);
     }
-    if (event.type === "holdoff") this.#outbox.holdOff(event.ms, event.per_hour);
+    if (event.type === "holdoff") {
+      this.#outbox.holdOff(event.ms, event.per_hour);
+      this.#emitForecast();
+    }
     if (event.type === "knocks" && Array.isArray(event.devices)) this.#setKnocks(event.devices);
     if (event.type === "msg" && typeof event.from === "string") {
       this.#handlePayload(event.from, open(this.#key, event.data));

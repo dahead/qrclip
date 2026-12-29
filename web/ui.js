@@ -6,6 +6,11 @@ import { Card, copyText, el, formatSize, showIcons } from "./history.js";
 import { t } from "./i18n.js";
 
 const MAX_MB = MAX_BYTES / (1024 * 1024);
+const MS_PER_MINUTE = 60000;
+/** From here on minutes say less than hours. */
+const MINUTES_SHOWN_AS_HOURS = 90;
+/** How often the time left on a limited entry is brought up to date. */
+const LIMITED_REFRESH_MS = 30000;
 
 export function setStatus(el, text, kind) {
   el.textContent = text;
@@ -115,6 +120,19 @@ export function attachConversation(
   const incoming = new Map();
   const tray = new AttachmentTray(attachments, () => updateButtons());
   let peers = 0;
+  // While the server limits the data volume: message id -> when it will
+  // about have arrived (ms since the epoch).
+  const arrivals = new Map();
+
+  /** null unless the server's limit, not the line, decides how long the entry takes. */
+  const describeLimited = ({ ids }) => {
+    const left = Math.max(...ids.filter((id) => pending.has(id)).map((id) => arrivals.get(id) ?? 0)) - Date.now();
+    if (!(left > 0)) return null;
+    if (left < MS_PER_MINUTE) return t("entryLimitedSoon");
+    const minutes = Math.round(left / MS_PER_MINUTE);
+    if (minutes < MINUTES_SHOWN_AS_HOURS) return t("entryLimitedMinutes", { minutes });
+    return t("entryLimitedHours", { hours: Math.round(minutes / 60) });
+  };
 
   const show = (card, sending = null) => {
     cards.set(card, sending);
@@ -152,13 +170,16 @@ export function attachConversation(
     for (const card of [...cards.keys()]) drop(card);
   });
 
-  const describe = ({ messages }) => {
+  const describe = (sending) => {
+    const { messages } = sending;
     if (messages.every((m) => m.done)) return t("entryDelivered");
     // With several devices: how many of them have everything.
     const total = Math.max(...messages.map((m) => m.delivery?.total ?? 0));
     const delivered = Math.min(...messages.map((m) => m.delivery?.delivered ?? 0));
     if (total > 1 && delivered > 0 && delivered < total) return t("entryDeliveredPartial", { delivered, total });
     if (peers === 0) return t("entryWaiting", { peer: peerName });
+    const limited = describeLimited(sending);
+    if (limited) return limited;
     const weight = messages.reduce((sum, m) => sum + m.weight, 0);
     const percent = Math.floor((100 * messages.reduce((sum, m) => sum + m.weight * m.fraction, 0)) / weight);
     return percent > 0 ? t("entrySendingPercent", { percent }) : t("entrySending");
@@ -303,8 +324,18 @@ export function attachConversation(
     refresh(entry.sending);
   });
 
+  channel.addEventListener("forecast", ({ detail }) => {
+    for (const { id, at } of detail.arrivals) arrivals.set(id, at);
+    for (const sending of unfinished) refresh(sending);
+  });
+  // The time left shrinks also while no part arrives.
+  setInterval(() => {
+    if (arrivals.size > 0) for (const sending of unfinished) refresh(sending);
+  }, LIMITED_REFRESH_MS);
+
   channel.addEventListener("ack", ({ detail }) => {
     const entry = pending.get(detail.id);
+    arrivals.delete(detail.id);
     if (!entry) return;
     pending.delete(detail.id);
     entry.message.done = true;

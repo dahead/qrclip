@@ -98,5 +98,8 @@
   "knockAllow": "Zulassen",
   "knockDeny": "Ablehnen",
   "knockNoRoom": "Die Kopplung hat das Maximum von {max} Geräten erreicht.",
-  "renewKeyAsk": "Schlüssel erneuern?"
+  "renewKeyAsk": "Schlüssel erneuern?",
+  "entryLimitedSoon": "der Server begrenzt die Datenmenge – noch unter einer Minute",
+  "entryLimitedMinutes": "der Server begrenzt die Datenmenge – noch etwa {minutes} min",
+  "entryLimitedHours": "der Server begrenzt die Datenmenge – noch etwa {hours} h"
 }

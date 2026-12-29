@@ -12,6 +12,11 @@ const RESEND_MS = 20000;
 const MAX_INCOMPLETE = 4;
 const SEEN_LIMIT = 200;
 const MS_PER_HOUR = 3600000;
+/** Nonce, authenticator and header that a sealed part carries besides its body; rough, for estimates. */
+const SEAL_OVERHEAD_BYTES = 160;
+
+/** About the size of the base64 frame a part travels in. */
+const frameChars = (part) => Math.ceil((part.length + SEAL_OVERHEAD_BYTES) / 3) * 4;
 
 /**
  * The pace a server grants a sender whose network used up its data budget:
@@ -156,6 +161,29 @@ export class Outbox {
       for (const target of msg.targets?.values() ?? []) target.sent.clear();
     }
     this.pump();
+  }
+
+  /**
+   * While the server limits this sender: when each waiting message will
+   * about have reached the devices that are there, as [{ id, at }] with `at`
+   * in ms since the epoch, in the order the parts go out. Empty otherwise.
+   */
+  forecast() {
+    if (!this.#pace) return [];
+    // Parts already sent are paid for by then.
+    let at = Math.max(this.#heldUntil, Date.now());
+    const arrivals = new Map();
+    for (const device of this.#devices) {
+      for (const msg of this.#queue) {
+        const target = msg.targets?.get(device);
+        if (!target || target.done) continue;
+        msg.parts.forEach((part, i) => {
+          if (!target.sent.has(i) && !target.acked.has(i)) at += this.#pace.msToPayFor(frameChars(part));
+        });
+        arrivals.set(msg.id, at);
+      }
+    }
+    return [...arrivals].map(([id, arrival]) => ({ id, at: arrival }));
   }
 
   /** Also takes the message out of the queue once every target has it. */
