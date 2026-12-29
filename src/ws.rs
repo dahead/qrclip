@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, Query, State};
@@ -16,7 +16,7 @@ use crate::admission::{Admission, Permit};
 use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 use crate::stats::Counters;
-use crate::traffic::Volume;
+use crate::traffic::{ToldHoldOff, Volume};
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -199,14 +199,19 @@ async fn run_session(
         }
     });
 
+    let mut told = ToldHoldOff::default();
     while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
         match message {
             Message::Text(text) => match parse_frame(&text) {
                 Some(Frame::Data { to, data }) => {
                     // Dropped like a frame for a stuck receiver; the sender
-                    // repeats it, and by then the budget has refilled.
-                    if permit.standing().is_held_off() {
+                    // repeats it once the budget has refilled, and learns
+                    // here when that is.
+                    if let Some(hold_off) = permit.standing().hold_off() {
                         counters.dropped_over_budget();
+                        if told.is_news(hold_off, Instant::now()) {
+                            relay.tell(&room, peer, hold_off.into());
+                        }
                         continue;
                     }
                     let deliveries = relay.forward(&room, peer, to, data);

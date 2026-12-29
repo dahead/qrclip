@@ -465,6 +465,18 @@ impl Relay {
             .count()
     }
 
+    /// Says something to one device alone.
+    pub fn tell(&self, room: &str, to: PeerId, event: ServerEvent<'_>) {
+        let sender = self
+            .rooms()
+            .get(room)
+            .and_then(|entry| entry.peers.get(&to))
+            .map(|peer| peer.sender.clone());
+        if let (Some(sender), Some(message)) = (sender, event.to_message()) {
+            sender.send(message);
+        }
+    }
+
     /// Everyone gets their own view: the host sees all, the others only the host.
     fn announce_peers(&self, room: &str) {
         let views: Vec<(PeerSender, Option<Message>)> = self

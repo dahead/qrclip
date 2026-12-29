@@ -5,6 +5,9 @@ use axum::extract::ws::{CloseFrame, Message};
 use serde::Serialize;
 
 use super::JoinError;
+use crate::traffic::HoldOff;
+
+const NANOS_PER_MILLI: u128 = 1_000_000;
 
 /// Why the server ends a connection. The clients tell the reasons apart by the
 /// close code (4000-4999 are free for applications).
@@ -80,6 +83,24 @@ pub enum ServerEvent<'a> {
     Knocks {
         devices: Vec<&'a str>,
     },
+    /// For a sender whose network used up its data budget: its frames are
+    /// dropped for `ms` milliseconds, and `per_hour` bytes is the pace it
+    /// can keep after that.
+    Holdoff {
+        ms: u64,
+        per_hour: u64,
+    },
+}
+
+impl From<HoldOff> for ServerEvent<'_> {
+    fn from(hold_off: HoldOff) -> Self {
+        // Rounded up: a sender that returns early is dropped again.
+        let ms = hold_off.clear_in().as_nanos().div_ceil(NANOS_PER_MILLI);
+        Self::Holdoff {
+            ms: u64::try_from(ms).unwrap_or(u64::MAX),
+            per_hour: hold_off.refill_per_hour().as_bytes(),
+        }
+    }
 }
 
 impl ServerEvent<'_> {

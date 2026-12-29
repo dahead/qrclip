@@ -441,3 +441,44 @@ async fn drops_frames_beyond_the_memory_ceiling() {
     while rx_a.try_recv().is_some() {}
     assert_eq!(relay.forward(ROOM, pc, None, &frame), 2);
 }
+
+#[tokio::test]
+async fn tells_one_device_alone() {
+    let relay = new_relay();
+    let (tx, mut rx_pc) = peer_queue();
+    let pc = relay.join("r", "pc", HOST, tx).unwrap();
+    let (tx, mut rx_a) = peer_queue();
+    relay.join("r", "a", Role::Guest, tx).unwrap();
+    while rx_pc.try_recv().is_some() {}
+    while rx_a.try_recv().is_some() {}
+
+    let event = ServerEvent::Holdoff {
+        ms: 1500,
+        per_hour: 1024,
+    };
+    relay.tell("r", pc, event);
+    assert_eq!(
+        text_of(rx_pc.recv().await),
+        r#"{"type":"holdoff","ms":1500,"per_hour":1024}"#
+    );
+    assert!(rx_a.try_recv().is_none());
+}
+
+#[test]
+fn a_hold_off_is_told_in_whole_milliseconds_rounded_up() {
+    use crate::traffic::{DataBudget, Volume};
+    use std::time::Instant;
+
+    let now = Instant::now();
+    // One MiB per minute, overdrawn by two.
+    let mut allowance = DataBudget::per_hour(Volume::mebibytes(60))
+        .and_then(|budget| budget.allowance(now))
+        .expect("a limited budget");
+    allowance.spend(Volume::mebibytes(62), now);
+    let hold_off = allowance.standing(now).hold_off().expect("held off");
+    let json = ServerEvent::from(hold_off).to_message();
+    assert_eq!(
+        text_of(json.map(Queued::new)),
+        r#"{"type":"holdoff","ms":120001,"per_hour":62914560}"#
+    );
+}

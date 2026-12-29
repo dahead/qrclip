@@ -59,17 +59,55 @@ impl DataBudget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Clear,
-    /// Overdrawn; the refill pays the debt in this time, unless the network
-    /// spends more meanwhile.
-    HeldOff(Duration),
+    HeldOff(HoldOff),
 }
 
 impl Standing {
-    pub fn is_held_off(self) -> bool {
+    pub fn hold_off(self) -> Option<HoldOff> {
         match self {
-            Self::Clear => false,
-            Self::HeldOff(_) => true,
+            Self::Clear => None,
+            Self::HeldOff(hold_off) => Some(hold_off),
         }
+    }
+}
+
+/// An overdrawn network's wait: its frames are dropped until the refill has
+/// paid the debt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoldOff {
+    clear_in: Duration,
+    refill_per_hour: Volume,
+}
+
+impl HoldOff {
+    /// Shorter is not possible, longer is: the network's other connections
+    /// may spend meanwhile.
+    pub fn clear_in(self) -> Duration {
+        self.clear_in
+    }
+
+    /// The pace a transfer can keep from now on.
+    pub fn refill_per_hour(self) -> Volume {
+        self.refill_per_hour
+    }
+}
+
+/// The hold-off a connection was told about last, so that it hears of each
+/// one once and not with every frame dropped during it.
+#[derive(Default)]
+pub struct ToldHoldOff {
+    until: Option<Instant>,
+}
+
+impl ToldHoldOff {
+    /// Whether the connection has yet to hear of this hold-off; it counts as
+    /// told from then on.
+    pub fn is_news(&mut self, hold_off: HoldOff, now: Instant) -> bool {
+        if self.until.is_some_and(|until| now < until) {
+            return false;
+        }
+        self.until = Some(now + hold_off.clear_in);
+        true
     }
 }
 
@@ -123,7 +161,10 @@ impl Allowance {
         let earning = (owed.saturating_mul(nanos(HOUR)) + self.budget - 1) / self.budget;
         let earned_since = nanos(now.saturating_duration_since(self.refilled));
         let wait = u64::try_from(earning - earned_since).unwrap_or(u64::MAX);
-        Standing::HeldOff(Duration::from_nanos(wait))
+        Standing::HeldOff(HoldOff {
+            clear_in: Duration::from_nanos(wait),
+            refill_per_hour: Volume::bytes(u64::try_from(self.budget).unwrap_or(u64::MAX)),
+        })
     }
 
     pub fn is_full(&mut self, now: Instant) -> bool {
@@ -166,11 +207,12 @@ mod tests {
         // One MiB per minute.
         let mut allowance = allowance(60, now);
         allowance.spend(Volume::mebibytes(62), now);
-        assert!(allowance.standing(now).is_held_off());
+        assert!(allowance.standing(now).hold_off().is_some());
         assert!(
             allowance
                 .standing(now + Duration::from_secs(119))
-                .is_held_off()
+                .hold_off()
+                .is_some()
         );
         assert_eq!(
             allowance.standing(now + Duration::from_secs(121)),
@@ -183,16 +225,46 @@ mod tests {
         let now = Instant::now();
         let mut allowance = allowance(60, now);
         allowance.spend(Volume::mebibytes(62), now);
-        let Standing::HeldOff(wait) = allowance.standing(now) else {
-            panic!("an overdrawn network is held off");
-        };
+        let hold_off = allowance.standing(now).hold_off().expect("held off");
+        let wait = hold_off.clear_in();
         assert_eq!(wait.as_secs(), 120);
         assert!(
             allowance
                 .standing(now + wait - Duration::from_nanos(1))
-                .is_held_off()
+                .hold_off()
+                .is_some()
         );
         assert_eq!(allowance.standing(now + wait), Standing::Clear);
+    }
+
+    #[test]
+    fn a_hold_off_names_the_refill_pace() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(62), now);
+        let hold_off = allowance.standing(now).hold_off().expect("held off");
+        assert_eq!(hold_off.refill_per_hour(), Volume::mebibytes(60));
+    }
+
+    #[test]
+    fn a_connection_hears_of_each_hold_off_once() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        let mut told = ToldHoldOff::default();
+        allowance.spend(Volume::mebibytes(62), now);
+        let hold_off = allowance.standing(now).hold_off().expect("held off");
+        assert!(told.is_news(hold_off, now));
+        let during = now + Duration::from_secs(60);
+        let still = allowance.standing(during).hold_off().expect("held off");
+        assert!(!told.is_news(still, during));
+
+        // Another connection of the network spent meanwhile, so the wait
+        // goes on past the time that was told.
+        allowance.spend(Volume::mebibytes(1), during);
+        let after = now + hold_off.clear_in();
+        let longer = allowance.standing(after).hold_off().expect("held off");
+        assert!(told.is_news(longer, after));
+        assert!(!told.is_news(longer, after));
     }
 
     #[test]
@@ -200,13 +272,14 @@ mod tests {
         let now = Instant::now();
         let mut allowance = allowance(60, now);
         allowance.spend(Volume::mebibytes(62), now);
-        let Standing::HeldOff(wait) = allowance.standing(now) else {
-            panic!("an overdrawn network is held off");
-        };
+        let hold_off = allowance.standing(now).hold_off().expect("held off");
+        let wait = hold_off.clear_in();
         let later = now + Duration::from_secs(50);
-        let Standing::HeldOff(rest) = allowance.standing(later) else {
-            panic!("the debt is not paid yet");
-        };
+        let rest = allowance
+            .standing(later)
+            .hold_off()
+            .expect("the debt is not paid yet")
+            .clear_in();
         // Whole nanoseconds are counted, so the two may differ by one.
         assert!(later + rest <= now + wait);
         assert!((now + wait).duration_since(later + rest) <= Duration::from_nanos(1));
@@ -221,7 +294,7 @@ mod tests {
         assert!(!allowance.is_full(now + Duration::from_secs(29 * 60)));
         assert!(allowance.is_full(now + Duration::from_secs(31 * 60)));
         allowance.spend(Volume::mebibytes(60), now + HOUR * 5);
-        assert!(allowance.standing(now + HOUR * 5).is_held_off());
+        assert!(allowance.standing(now + HOUR * 5).hold_off().is_some());
     }
 
     #[test]
