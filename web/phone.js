@@ -6,7 +6,7 @@ import { deviceIdFrom, formatPairing, parsePairing } from "./crypto.js";
 import { QR_ICON_PATH, UNLINK_PATH, el, icon, showIcons } from "./history.js";
 import { initI18n, t } from "./i18n.js";
 import { readQrCode } from "./scan.js";
-import { attachConversation, attachPairedVisibility, attachStatus } from "./ui.js";
+import { attachConversation, attachFileDropAndPaste, attachPairedVisibility, attachStatus } from "./ui.js";
 
 // localStorage: the pairing stays as long as the PC tab is open, so scanning
 // is only needed the first time.
@@ -223,12 +223,17 @@ async function main() {
 
   attachPairedVisibility(channel);
   attachStatus(channel, $("status"), t("peerPc"));
-  attachConversation(
+  const { addFiles } = attachConversation(
     channel,
     // Without accept/capture the phone offers camera, gallery and files on its own.
     { input: $("input"), attachments: $("attachments"), sendButton: $("send"), fileButton: $("file"), fileInput: $("file-input"), history: $("history"), clearButton: $("clear-history"), error: $("error") },
     { autoCopy: false, peerName: t("peerPc") },
   );
+  // The device that joined may be a computer as well.
+  attachFileDropAndPaste((files) => {
+    addFiles(files);
+    $("input").focus();
+  });
   setupPasteButton($("input"));
   showIcons($("unpair"), [UNLINK_PATH], t("unpair"));
   confirmInPlace(

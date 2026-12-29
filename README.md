@@ -33,6 +33,8 @@ the code, or anything else with a browser that opens the code's link.
 Details:
 
 - Texts and files can be up to 20 MB.
+- With mouse and keyboard, files also go in by drag & drop or Ctrl+V, on the
+  host and on a device alike.
 - The link contains the key: type it on the other device, or pass it on only
   by a way you trust. Whoever has it can join while a seat is free.
 - The pairing lasts until the host's tab is closed. A device does not have
