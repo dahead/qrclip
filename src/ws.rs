@@ -1,6 +1,8 @@
 //! WebSocket endpoint: joins a client to its room and forwards ciphertext
 //! unchanged.
 
+mod intake;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -18,7 +20,8 @@ use crate::credential::{HostSecret, PairingProof};
 use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 use crate::stats::Counters;
-use crate::traffic::{ToldHoldOff, Unheeded, Volume};
+use crate::traffic::{ToldHoldOff, Volume};
+use intake::Intake;
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -208,15 +211,6 @@ fn is_valid_payload(data: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
-/// What a message costs its sender, whether or not it makes sense.
-fn volume_on_arrival(message: &Message) -> Volume {
-    Volume::arriving(match message {
-        Message::Text(text) => text.len(),
-        Message::Binary(bytes) | Message::Ping(bytes) | Message::Pong(bytes) => bytes.len(),
-        Message::Close(_) => 0,
-    })
-}
-
 async fn run_session(
     socket: WebSocket,
     room: String,
@@ -263,15 +257,12 @@ async fn run_session(
     });
 
     let mut told = ToldHoldOff::default();
-    let mut unheeded = Unheeded::default();
+    let mut intake = Intake::new(&permit, &counters);
     while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
-        let arrived = volume_on_arrival(&message);
-        let standing = permit.receive(arrived);
-        // To a page this looks like a lost connection, so it comes back.
-        if unheeded.goes_too_far(standing, arrived) {
-            counters.cut_off();
+        // To a page the end looks like a lost connection, so it comes back.
+        let Some(standing) = intake.receive(&message) else {
             break;
-        }
+        };
         match message {
             Message::Text(text) => match parse_frame(&text) {
                 Some(Frame::Data { to, data }) => {
