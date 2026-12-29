@@ -163,9 +163,11 @@ What the options do:
   long, so the page waits, continues at the pace of the refill instead of
   uploading what would be dropped, and shows on the entry that the server
   limits the data volume and about how long the transfer still takes. A
-  transfer thus continues slowly instead of failing. A frame sent to several
-  devices counts once per device. Without the option nothing is limited, which
-  is right in the LAN.
+  transfer thus continues slowly instead of failing. A frame counts as soon
+  as it arrives, even if it reaches nobody, and once more for every further
+  device it goes to. A client that ignores the wait and keeps uploading is
+  disconnected once its address has sent 64 MiB that way. Without the option
+  nothing is limited, which is right in the LAN.
 - `--queue-memory 128` bounds the memory: frames wait in the server while
   the device they are for is too slow to take them, up to 16 per device.
   All of them together never take more than this many MiB (at least 16,
@@ -175,9 +177,9 @@ What the options do:
   while the server is full.
 - `--stats 10` prints a line every 10 minutes: rooms and connections right
   now and the memory taken by waiting frames, and for the interval the
-  admitted and refused connections, the relayed volume and the frames
-  dropped over the data budget or for lack of memory. It contains no
-  addresses, IDs or contents. With systemd it lands in the journal
+  admitted and refused connections, the relayed volume, the frames
+  dropped over the data budget or for lack of memory and the connections
+  ended for ignoring the budget. It contains no addresses, IDs or contents. With systemd it lands in the journal
   (`journalctl -u qrclip`).
 
 Always on, with or without these options: each client address may hold 64

@@ -305,8 +305,9 @@ export class Channel extends EventTarget {
     const frame = seal(this.#key, header, body);
     // Parts are sized so this never happens; guards against the server silently dropping it.
     if (frame.length > MAX_FRAME_CHARS) throw new RangeError("frame too large");
-    this.#ws.send(`${to}:${frame}`);
-    return frame.length;
+    const addressed = `${to}:${frame}`;
+    this.#ws.send(addressed);
+    return addressed.length;
   }
 
   #handleServerEvent(raw) {

@@ -11,8 +11,29 @@ const HOUR: Duration = Duration::from_secs(3600);
 pub struct Volume(u64);
 
 impl Volume {
+    /// The longest header of a frame from a client.
+    const FRAME_HEADER: Self = Self(14);
+
     pub fn bytes(bytes: u64) -> Self {
         Self(bytes)
+    }
+
+    pub fn of_length(length: usize) -> Self {
+        Self(u64::try_from(length).unwrap_or(u64::MAX))
+    }
+
+    /// What a message of this length costs its sender on arrival. Without a
+    /// minimum, empty messages could come in without end.
+    pub fn arriving(length: usize) -> Self {
+        Self::of_length(length).max(Self::FRAME_HEADER)
+    }
+
+    pub fn times(self, count: usize) -> Self {
+        Self(self.0.saturating_mul(Self::of_length(count).0))
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
     }
 
     pub fn mebibytes(mib: u64) -> Self {
@@ -77,6 +98,9 @@ impl Standing {
 pub struct HoldOff {
     clear_in: Duration,
     refill_per_hour: Volume,
+    /// The network sent far more during hold-offs than can have been on its
+    /// way when they began.
+    leniency_used_up: bool,
 }
 
 impl HoldOff {
@@ -172,17 +196,67 @@ impl HourlyPool {
     }
 }
 
-/// What one network has left of its budget. A frame's cost is known only
-/// after it was relayed, so it may overdraw the budget; the network is then
-/// held off until the refill has paid the debt.
+/// What one connection sent during the current hold-off. Its network's
+/// leniency alone would be no reason to end it: a device that only listens
+/// still answers pings and confirms what it received.
+#[derive(Default)]
+pub struct Unheeded(Volume);
+
+impl Unheeded {
+    /// More than any confirmations add up to.
+    const LIMIT: Volume = Volume(BYTES_PER_MIB);
+
+    /// Whether the connection goes too far with what just arrived. Dropping
+    /// its frames would not stop it from using up bandwidth.
+    pub fn goes_too_far(&mut self, standing: Standing, arrived: Volume) -> bool {
+        match standing {
+            Standing::Clear => {
+                *self = Self::default();
+                false
+            }
+            Standing::HeldOff(hold_off) => {
+                self.0 = self.0.plus(arrived);
+                hold_off.leniency_used_up && self.0 > Self::LIMIT
+            }
+        }
+    }
+}
+
+/// What one network has left of its budget. The message that uses it up is
+/// still relayed, so the budget may be overdrawn; the network is then held
+/// off until the refill has paid the debt.
 pub struct Allowance {
     budget: HourlyPool,
+    /// What may still arrive during hold-offs without consequences. Outlasts
+    /// the single hold-off, so that neither a new connection nor a new
+    /// hold-off starts it over.
+    leniency: HourlyPool,
 }
 
 impl Allowance {
+    /// A page that sends to a full group has about 23 MiB on its way when a
+    /// hold-off begins; this covers a few of them.
+    const LENIENCY_MIB: u64 = 64;
+
     fn full(budget: Volume, now: Instant) -> Self {
         Self {
             budget: HourlyPool::full(budget, now),
+            leniency: HourlyPool::full(Volume::mebibytes(Self::LENIENCY_MIB), now),
+        }
+    }
+
+    /// Charges what just arrived, whatever becomes of it. During a hold-off
+    /// it does not add to the debt, so that the end told to the pages holds.
+    pub fn receive(&mut self, arrived: Volume, now: Instant) -> Standing {
+        match self.standing(now) {
+            Standing::Clear => {
+                self.budget.spend(arrived, now);
+                Standing::Clear
+            }
+            Standing::HeldOff(_) => {
+                self.leniency.spend(arrived, now);
+                self.standing(now)
+            }
         }
     }
 
@@ -191,18 +265,19 @@ impl Allowance {
     }
 
     /// Whether the network has to hold off until its debt is paid.
-    pub fn standing(&mut self, now: Instant) -> Standing {
+    fn standing(&mut self, now: Instant) -> Standing {
         match self.budget.overdrawn_for(now) {
             None => Standing::Clear,
             Some(clear_in) => Standing::HeldOff(HoldOff {
                 clear_in,
                 refill_per_hour: self.budget.size(),
+                leniency_used_up: self.leniency.overdrawn_for(now).is_some(),
             }),
         }
     }
 
     pub fn is_full(&mut self, now: Instant) -> bool {
-        self.budget.is_full(now)
+        self.budget.is_full(now) && self.leniency.is_full(now)
     }
 }
 
@@ -346,6 +421,73 @@ mod tests {
             allowance.standing(now + Duration::from_secs(1)),
             Standing::Clear
         );
+    }
+
+    #[test]
+    fn what_arrives_is_charged_even_if_it_goes_nowhere() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        assert_eq!(
+            allowance.receive(Volume::mebibytes(60), now),
+            Standing::Clear
+        );
+        assert!(allowance.standing(now).hold_off().is_some());
+        assert!(Volume::arriving(0) > Volume::default());
+        assert_eq!(Volume::arriving(1000), Volume::bytes(1000));
+    }
+
+    #[test]
+    fn what_arrives_during_a_hold_off_does_not_prolong_it() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(62), now);
+        let before = allowance.standing(now).hold_off().expect("held off");
+        let after = allowance
+            .receive(Volume::mebibytes(20), now)
+            .hold_off()
+            .expect("held off");
+        assert_eq!(after.clear_in(), before.clear_in());
+    }
+
+    #[test]
+    fn only_a_connection_that_keeps_sending_goes_too_far() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(100), now);
+        let part = Volume::mebibytes(1);
+        let confirmation = Volume::bytes(100);
+        let mut flooding = Unheeded::default();
+        let mut listening = Unheeded::default();
+
+        for _ in 0..Allowance::LENIENCY_MIB - 1 {
+            let standing = allowance.receive(part, now);
+            assert!(!flooding.goes_too_far(standing, part));
+        }
+        let standing = allowance.receive(part, now);
+        assert!(flooding.goes_too_far(standing, part));
+        let standing = allowance.receive(confirmation, now);
+        assert!(!listening.goes_too_far(standing, confirmation));
+
+        // Coming back does not start the leniency over.
+        let mut again = Unheeded::default();
+        let standing = allowance.receive(part, now);
+        assert!(!again.goes_too_far(standing, part));
+        let standing = allowance.receive(part, now);
+        assert!(again.goes_too_far(standing, part));
+    }
+
+    #[test]
+    fn a_connection_starts_over_once_the_hold_off_ended() {
+        let now = Instant::now();
+        let mut allowance = allowance(60, now);
+        allowance.spend(Volume::mebibytes(61), now);
+        let most = Volume::mebibytes(1);
+        let mut unheeded = Unheeded::default();
+        let standing = allowance.receive(Volume::mebibytes(70), now);
+        assert!(!unheeded.goes_too_far(standing, most));
+        assert!(!unheeded.goes_too_far(Standing::Clear, most));
+        assert!(!unheeded.goes_too_far(standing, most));
+        assert!(unheeded.goes_too_far(standing, most));
     }
 
     #[test]

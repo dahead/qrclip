@@ -38,6 +38,7 @@ pub struct Counters {
     refused: [AtomicU64; Refusal::ALL.len()],
     relayed_bytes: AtomicU64,
     over_budget: AtomicU64,
+    cut_off: AtomicU64,
 }
 
 impl Counters {
@@ -66,6 +67,11 @@ impl Counters {
         self.over_budget.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// A connection was ended because it kept sending during a hold-off.
+    pub fn cut_off(&self) {
+        self.cut_off.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn take(&self) -> Period {
         let take = |count: &AtomicU64| count.swap(0, Ordering::Relaxed);
         Period {
@@ -77,6 +83,7 @@ impl Counters {
                 .collect(),
             relayed: Volume::bytes(take(&self.relayed_bytes)),
             over_budget: take(&self.over_budget),
+            cut_off: take(&self.cut_off),
         }
     }
 }
@@ -86,6 +93,7 @@ struct Period {
     refused: Vec<(Refusal, u64)>,
     relayed: Volume,
     over_budget: u64,
+    cut_off: u64,
 }
 
 impl fmt::Display for Period {
@@ -96,8 +104,9 @@ impl fmt::Display for Period {
         }
         write!(
             f,
-            ", {} relayed, {} frames dropped over the data budget",
-            self.relayed, self.over_budget
+            ", {} relayed, {} frames dropped over the data budget, \
+             {} connections ended for ignoring it",
+            self.relayed, self.over_budget, self.cut_off
         )
     }
 }
@@ -147,15 +156,18 @@ mod tests {
         counters.refused(Refusal::TooManyAttempts);
         counters.relayed(Volume::mebibytes(3));
         counters.dropped_over_budget();
+        counters.cut_off();
         assert_eq!(
             counters.take().to_string(),
             "2 admitted, refused 0 origin 1 attempts 0 connections, \
-             3.0 MiB relayed, 1 frames dropped over the data budget"
+             3.0 MiB relayed, 1 frames dropped over the data budget, \
+             1 connections ended for ignoring it"
         );
         assert_eq!(
             counters.take().to_string(),
             "0 admitted, refused 0 origin 0 attempts 0 connections, \
-             0.0 MiB relayed, 0 frames dropped over the data budget"
+             0.0 MiB relayed, 0 frames dropped over the data budget, \
+             0 connections ended for ignoring it"
         );
     }
 }

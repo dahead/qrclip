@@ -18,7 +18,7 @@ use crate::credential::{HostSecret, PairingProof};
 use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
 use crate::stats::Counters;
-use crate::traffic::{ToldHoldOff, Volume};
+use crate::traffic::{ToldHoldOff, Unheeded, Volume};
 
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
@@ -208,6 +208,15 @@ fn is_valid_payload(data: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
 }
 
+/// What a message costs its sender, whether or not it makes sense.
+fn volume_on_arrival(message: &Message) -> Volume {
+    Volume::arriving(match message {
+        Message::Text(text) => text.len(),
+        Message::Binary(bytes) | Message::Ping(bytes) | Message::Pong(bytes) => bytes.len(),
+        Message::Close(_) => 0,
+    })
+}
+
 async fn run_session(
     socket: WebSocket,
     room: String,
@@ -254,14 +263,22 @@ async fn run_session(
     });
 
     let mut told = ToldHoldOff::default();
+    let mut unheeded = Unheeded::default();
     while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
+        let arrived = volume_on_arrival(&message);
+        let standing = permit.receive(arrived);
+        // To a page this looks like a lost connection, so it comes back.
+        if unheeded.goes_too_far(standing, arrived) {
+            counters.cut_off();
+            break;
+        }
         match message {
             Message::Text(text) => match parse_frame(&text) {
                 Some(Frame::Data { to, data }) => {
                     // Dropped like a frame for a stuck receiver; the sender
                     // repeats it once the budget has refilled, and learns
                     // here when that is.
-                    if let Some(hold_off) = permit.standing().hold_off() {
+                    if let Some(hold_off) = standing.hold_off() {
                         counters.dropped_over_budget();
                         if told.is_news(hold_off, Instant::now()) {
                             relay.tell(&room, peer, hold_off.into());
@@ -269,10 +286,10 @@ async fn run_session(
                         continue;
                     }
                     let deliveries = relay.forward(&room, peer, to, data);
-                    let volume =
-                        Volume::bytes((data.len() as u64).saturating_mul(deliveries as u64));
-                    permit.spend(volume);
-                    counters.relayed(volume);
+                    let copy = Volume::of_length(data.len());
+                    counters.relayed(copy.times(deliveries));
+                    // The first copy was paid for when the frame arrived.
+                    permit.spend(copy.times(deliveries.saturating_sub(1)));
                 }
                 Some(Frame::Capacity(n)) => relay.set_capacity(&room, peer, n),
                 Some(Frame::Remove(device)) => relay.remove_device(&room, peer, &device),

@@ -152,7 +152,12 @@ fn without_a_budget_nothing_is_ever_held_off() {
         .admit_network(network("192.0.2.1"), now)
         .expect("admitted");
     permit.spend_at(Volume::mebibytes(100_000), now);
-    assert!(!permit.standing_at(now).hold_off().is_some());
+    assert!(
+        !permit
+            .receive_at(Volume::default(), now)
+            .hold_off()
+            .is_some()
+    );
 }
 
 #[test]
@@ -167,12 +172,27 @@ fn a_network_shares_its_data_budget_across_connections() {
         .expect("admitted");
 
     first.spend_at(Volume::mebibytes(61), now);
-    assert!(first.standing_at(now).hold_off().is_some());
-    assert!(second.standing_at(now).hold_off().is_some());
-    assert!(!other.standing_at(now).hold_off().is_some());
+    assert!(
+        first
+            .receive_at(Volume::default(), now)
+            .hold_off()
+            .is_some()
+    );
+    assert!(
+        second
+            .receive_at(Volume::default(), now)
+            .hold_off()
+            .is_some()
+    );
+    assert!(
+        !other
+            .receive_at(Volume::default(), now)
+            .hold_off()
+            .is_some()
+    );
     assert!(
         !second
-            .standing_at(now + Duration::from_secs(120))
+            .receive_at(Volume::default(), now + Duration::from_secs(120))
             .hold_off()
             .is_some()
     );
@@ -188,7 +208,7 @@ fn a_spent_budget_outlives_the_connection() {
     drop(permit);
 
     let back = admission.admit_network(a, now).expect("admitted");
-    assert!(back.standing_at(now).hold_off().is_some());
+    assert!(back.receive_at(Volume::default(), now).hold_off().is_some());
 }
 
 #[test]

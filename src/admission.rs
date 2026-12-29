@@ -265,17 +265,17 @@ pub struct Permit {
 }
 
 impl Permit {
-    /// Whether this connection's network used up its data budget, so its
-    /// frames are not relayed for now.
-    pub fn standing(&self) -> Standing {
-        self.standing_at(Instant::now())
+    /// Charges this connection's network for what just arrived and says
+    /// whether its frames are relayed right now.
+    pub fn receive(&self, arrived: Volume) -> Standing {
+        self.receive_at(arrived, Instant::now())
     }
 
-    fn standing_at(&self, now: Instant) -> Standing {
+    fn receive_at(&self, arrived: Volume, now: Instant) -> Standing {
         let mut networks = self.admission.networks();
         networks
             .allowance(self.network)
-            .map_or(Standing::Clear, |allowance| allowance.standing(now))
+            .map_or(Standing::Clear, |allowance| allowance.receive(arrived, now))
     }
 
     pub fn spend(&self, volume: Volume) {

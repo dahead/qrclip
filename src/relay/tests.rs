@@ -522,7 +522,10 @@ fn a_hold_off_is_told_in_whole_milliseconds_rounded_up() {
         .and_then(|budget| budget.allowance(now))
         .expect("a limited budget");
     allowance.spend(Volume::mebibytes(62), now);
-    let hold_off = allowance.standing(now).hold_off().expect("held off");
+    let hold_off = allowance
+        .receive(Volume::default(), now)
+        .hold_off()
+        .expect("held off");
     let json = ServerEvent::from(hold_off).to_message();
     assert_eq!(
         text_of(json.map(Queued::new)),

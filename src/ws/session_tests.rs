@@ -75,7 +75,20 @@ impl RawClient {
         let mut header = vec![FINAL_TEXT, MASKED_LONG_LENGTH];
         header.extend((length as u64).to_be_bytes());
         header.extend(NO_MASK);
-        self.0.write_all(&header).expect("sends the header");
+        // Fails once the server has ended the connection.
+        let _ = self.0.write_all(&header);
+    }
+
+    fn introduce(&mut self) {
+        let hello = format!(r#"{{"type":"hello","proof":"{}"}}"#, "P".repeat(43));
+        self.announce_text(hello.len());
+        self.0.write_all(hello.as_bytes()).expect("sends the hello");
+    }
+
+    /// Whether the server took it, as far as the socket can tell.
+    fn send_text(&mut self, text: &[u8]) -> bool {
+        self.announce_text(text.len());
+        self.0.write_all(text).is_ok()
     }
 
     /// Whether the server ends the connection before patience runs out.
@@ -93,5 +106,21 @@ async fn refuses_an_oversized_frame_before_its_content_arrives() {
     let server = serve(DataBudget::Unlimited).await;
     let mut client = RawClient::connect(server);
     client.announce_text(MAX_MESSAGE_BYTES + 1);
+    assert!(client.is_dropped());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ends_a_connection_that_uploads_on_during_a_hold_off() {
+    const FAR_TOO_MANY: usize = 100;
+    let budget = DataBudget::per_hour(Volume::mebibytes(1)).expect("a limited budget");
+    let server = serve(budget).await;
+    // Alone in its room, so nothing it sends goes anywhere.
+    let mut client = RawClient::connect(server);
+    client.introduce();
+    let frame = vec![b'A'; MAX_MESSAGE_BYTES];
+    let taken = (0..FAR_TOO_MANY)
+        .take_while(|_| client.send_text(&frame))
+        .count();
+    assert!(taken < FAR_TOO_MANY);
     assert!(client.is_dropped());
 }
