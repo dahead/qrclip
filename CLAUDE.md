@@ -17,7 +17,7 @@ cargo test relay::tests::rejects_full_room # single test
 cargo build --release --target x86_64-unknown-linux-musl  # static Linux binary (Proxmox LXC)
 cargo build --release --target x86_64-pc-windows-gnu      # qrclip.exe (needs mingw-w64)
 make dist                                  # check + release archives for DIST_TARGETS into dist/
-make publish                               # dist + tag v<Cargo.toml version> + Codeberg release (CODEBERG_TOKEN)
+make publish                               # dist + tag v<Cargo.toml version> + GitHub release (GITHUB_TOKEN), and Codeberg too if CODEBERG_TOKEN is set
 ```
 
 Releases: bump `version` in `Cargo.toml` and commit first; the release script refuses a dirty tree or an existing tag on another commit. More platforms go into `DIST_TARGETS` in the Makefile (macOS/ARM via `cargo-zigbuild`, listed in `ZIGBUILD_TARGETS`).
@@ -71,4 +71,4 @@ There is no JS build step, bundler or JS test suite. Web files are embedded at c
 - **Rust:** no `unsafe`, no `unwrap()`/`expect()` outside tests; clippy and fmt must be clean.
 - **File size:** at most 600 lines per file.
 - **Comments:** only what the code cannot say itself (the *why*, constraints, non-obvious consequences); never restate the code, never reference other files by name.
-- **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The remote is `codeberg.org/dahead/qrclip` (public).
+- **Git:** commit as `dahead <dahead@mailbox.org>` via `git -c user.name=... -c user.email=...`. The central remote is `github`, `github.com/dahead/qrclip` (public); releases are made there, on Codeberg only as an addition.

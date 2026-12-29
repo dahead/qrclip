@@ -4,7 +4,8 @@
 #   make rebuild   throw away all build output, then build from scratch
 #   make check     fmt, clippy and tests
 #   make dist      release archives for all targets in DIST_TARGETS into dist/
-#   make publish   build dist, set and push tag v$(VERSION), create the Codeberg release
+#   make publish   build dist, set and push tag v$(VERSION), create the GitHub release
+#                  (needs GITHUB_TOKEN; with CODEBERG_TOKEN on Codeberg too)
 #   make clear     remove the debug build output (by far the largest part of target/)
 #   make clean     remove all build output and dist/
 #

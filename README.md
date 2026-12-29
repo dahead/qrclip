@@ -19,7 +19,8 @@ the code, or anything else with a browser that opens the code's link.
 ## Get it
 
 1. Download the archive for Windows or Linux from the
-   [releases page](https://codeberg.org/dahead/qrclip/releases) and unpack it.
+   [releases page](https://github.com/dahead/qrclip/releases) (or from
+   [Codeberg](https://codeberg.org/dahead/qrclip/releases)) and unpack it.
 2. Start `qrclip.exe` (Windows) or `./qrclip` (Linux).
 3. Open `http://localhost:8080`. On Windows this happens by itself.
 
@@ -107,13 +108,14 @@ Debian container with qrclip as a service and prints the address to open in
 the browser, so no PC has to run the server.
 
 ```sh
-curl -fsSLO https://codeberg.org/dahead/qrclip/raw/branch/main/deploy/proxmox.sh
+curl -fsSLO https://raw.githubusercontent.com/dahead/qrclip/main/deploy/proxmox.sh
 bash proxmox.sh              # new container
 CTID=120 bash proxmox.sh     # update qrclip in container 120
 ```
 
 Settings: `CTID`, `VERSION`, `CT_HOSTNAME`, `STORAGE` (default `local-lvm`),
-`TEMPLATE_STORAGE` (`local`), `BRIDGE` (`vmbr0`).
+`TEMPLATE_STORAGE` (`local`), `BRIDGE` (`vmbr0`), `FORGE` (`github`, or
+`codeberg` to download from there).
 
 ## Server on the internet
 
@@ -215,7 +217,8 @@ pages reconnect by themselves and the host sets its pairing up again.
 ```sh
 make build     # release build for this machine: target/release/qrclip
 make dist      # dist/: static Linux tar.gz and Windows zip (needs mingw-w64)
-make publish   # dist, tag v<version>, push, Codeberg release (needs CODEBERG_TOKEN)
+make publish   # dist, tag v<version>, push, GitHub release (needs GITHUB_TOKEN;
+               # with CODEBERG_TOKEN set, a Codeberg release as well)
 ```
 
 ## Troubleshooting

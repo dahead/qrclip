@@ -12,11 +12,10 @@
 #   CT_HOSTNAME       container hostname (default: qrclip)
 #   STORAGE           storage for the root disk (default: local-lvm)
 #   TEMPLATE_STORAGE  storage for the container template (default: local)
+#   FORGE             where to download from: github or codeberg (default: github)
 #   BRIDGE            network bridge, address via DHCP (default: vmbr0)
 set -euo pipefail
 
-REPO_URL=https://codeberg.org/dahead/qrclip
-API_URL=https://codeberg.org/api/v1/repos/dahead/qrclip
 TARGET=x86_64-unknown-linux-musl
 DEBIAN_RELEASE=13
 PORT=8080
@@ -26,6 +25,7 @@ VERSION=${VERSION:-}
 CT_HOSTNAME=${CT_HOSTNAME:-qrclip}
 STORAGE=${STORAGE:-local-lvm}
 TEMPLATE_STORAGE=${TEMPLATE_STORAGE:-local}
+FORGE=${FORGE:-github}
 BRIDGE=${BRIDGE:-vmbr0}
 
 die() {
@@ -37,6 +37,18 @@ step() {
     echo "==> $*"
 }
 
+case $FORGE in
+    github)
+        REPO_URL=https://github.com/dahead/qrclip
+        API_URL=https://api.github.com/repos/dahead/qrclip
+        ;;
+    codeberg)
+        REPO_URL=https://codeberg.org/dahead/qrclip
+        API_URL=https://codeberg.org/api/v1/repos/dahead/qrclip
+        ;;
+    *) die "FORGE must be github or codeberg, got '$FORGE'." ;;
+esac
+
 [[ $EUID -eq 0 ]] || die "run this as root on the Proxmox host."
 for tool in pct pveam pvesh curl tar sha256sum; do
     command -v "$tool" >/dev/null || die "'$tool' not found; this script is meant for a Proxmox host."
@@ -44,7 +56,7 @@ done
 [[ $(uname -m) == x86_64 ]] || die "qrclip releases exist for x86_64 only, this host is $(uname -m)."
 
 if [[ -z $VERSION ]]; then
-    VERSION=$(curl -fsSL "$API_URL/releases/latest" | grep -o '"tag_name":"v[^"]*"' | head -n1 | cut -d'"' -f4 || true)
+    VERSION=$(curl -fsSL "$API_URL/releases/latest" | grep -o '"tag_name": *"v[^"]*"' | head -n1 | cut -d'"' -f4 || true)
     [[ -n $VERSION ]] || die "could not find the latest release; set VERSION, e.g. VERSION=0.2.6."
 fi
 VERSION=${VERSION#v}
