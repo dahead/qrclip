@@ -1,12 +1,14 @@
 use super::*;
 
-use crate::queue::{MemoryCeiling, PeerReceiver, Queued, peer_queue};
+use crate::queue::{self, MemoryCeiling, PeerReceiver, QueueMemory, Queued};
 
 pub(super) fn new_relay() -> Arc<Relay> {
-    Relay::new(
-        RoomLimit::default(),
-        QueueMemory::new(MemoryCeiling::default()),
-    )
+    Relay::new(RoomLimit::default())
+}
+
+/// A queue that never runs out of memory.
+pub(super) fn peer_queue() -> (PeerSender, PeerReceiver) {
+    queue::peer_queue(QueueMemory::new(MemoryCeiling::default()))
 }
 
 const PROOF: &str = "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP";
@@ -467,7 +469,9 @@ async fn a_returning_host_learns_who_is_waiting() {
 async fn drops_frames_beyond_the_memory_ceiling() {
     const ROOM: &str = "room";
     let ceiling = MemoryCeiling::mebibytes(16).expect("valid ceiling");
-    let relay = Relay::new(RoomLimit::default(), QueueMemory::new(ceiling));
+    let memory = QueueMemory::new(ceiling);
+    let peer_queue = || queue::peer_queue(Arc::clone(&memory));
+    let relay = new_relay();
     let host = host_with(3, WhenFull::Refuse, SECRET);
     let (tx, _rx_pc) = peer_queue();
     let pc = relay.join(ROOM, "pc", &proof(), host, tx).unwrap();

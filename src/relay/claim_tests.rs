@@ -2,9 +2,8 @@
 
 use axum::extract::ws::Message;
 
-use super::tests::{OTHER, host, host_with, last_devices, new_relay, proof};
+use super::tests::{OTHER, host, host_with, last_devices, new_relay, peer_queue, proof};
 use super::*;
-use crate::queue::peer_queue;
 
 fn other_host() -> Role {
     host_with(MAX_CAPACITY, WhenFull::Refuse, OTHER)

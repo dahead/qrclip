@@ -92,8 +92,13 @@ async fn run(config: Config) -> std::io::Result<()> {
     };
     let memory = QueueMemory::new(config.memory_ceiling);
     let endpoint = ws::Endpoint {
-        relay: Relay::new(config.room_limit, Arc::clone(&memory)),
-        admission: Admission::new(origin_policy, config.address_source, config.data_budget),
+        relay: Relay::new(config.room_limit),
+        admission: Admission::new(
+            origin_policy,
+            config.address_source,
+            config.data_budget,
+            Arc::clone(&memory),
+        ),
         counters: Counters::new(),
     };
     if let Some(interval) = config.stats {

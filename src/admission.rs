@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
 use crate::public_url::WebOrigin;
+use crate::queue::QueueMemory;
 use crate::traffic::{Allowance, DataBudget, Standing, Volume};
 
 /// Generous for an office or a mobile carrier behind one address, yet far
@@ -202,6 +203,7 @@ pub struct Admission {
     origin_policy: OriginPolicy,
     address_source: AddressSource,
     networks: Mutex<Networks>,
+    queue_memory: Arc<QueueMemory>,
 }
 
 impl Admission {
@@ -209,6 +211,7 @@ impl Admission {
         origin_policy: OriginPolicy,
         address_source: AddressSource,
         data_budget: DataBudget,
+        queue_memory: Arc<QueueMemory>,
     ) -> Arc<Self> {
         Arc::new(Self {
             origin_policy,
@@ -218,6 +221,7 @@ impl Admission {
                 sweep_at: MIN_SWEEP_SIZE,
                 data_budget,
             }),
+            queue_memory,
         })
     }
 
@@ -265,6 +269,11 @@ pub struct Permit {
 }
 
 impl Permit {
+    /// Where the frames waiting for this connection find their memory.
+    pub fn queue_memory(&self) -> Arc<QueueMemory> {
+        Arc::clone(&self.admission.queue_memory)
+    }
+
     /// Charges this connection's network for what just arrived and says
     /// whether its frames are relayed right now.
     pub fn receive(&self, arrived: Volume) -> Standing {

@@ -21,11 +21,13 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 async fn serve(data_budget: DataBudget) -> SocketAddr {
     let endpoint = Endpoint {
-        relay: Relay::new(
-            RoomLimit::default(),
+        relay: Relay::new(RoomLimit::default()),
+        admission: Admission::new(
+            OriginPolicy::Any,
+            AddressSource::Socket,
+            data_budget,
             QueueMemory::new(MemoryCeiling::default()),
         ),
-        admission: Admission::new(OriginPolicy::Any, AddressSource::Socket, data_budget),
         counters: Counters::new(),
     };
     let app = Router::new().route("/ws/{room}", get(handler).with_state(endpoint));

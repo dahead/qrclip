@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use axum::extract::ws::Message;
 
 use crate::credential::{HostSecret, PairingProof};
-use crate::queue::{PeerSender, QueueMemory};
+use crate::queue::PeerSender;
 
 mod event;
 
@@ -221,7 +221,6 @@ type Rooms = HashMap<String, Room>;
 pub struct Relay {
     rooms: Mutex<Rooms>,
     room_limit: RoomLimit,
-    memory: Arc<QueueMemory>,
     next_peer_id: AtomicU64,
 }
 
@@ -236,11 +235,10 @@ fn close_all(senders: Vec<PeerSender>, reason: CloseReason) {
 }
 
 impl Relay {
-    pub fn new(room_limit: RoomLimit, memory: Arc<QueueMemory>) -> Arc<Self> {
+    pub fn new(room_limit: RoomLimit) -> Arc<Self> {
         Arc::new(Self {
             rooms: Mutex::default(),
             room_limit,
-            memory,
             next_peer_id: AtomicU64::default(),
         })
     }
@@ -518,11 +516,7 @@ impl Relay {
         // Dropped where the server's memory or the device's queue is full.
         targets
             .into_iter()
-            .filter(|sender| {
-                self.memory
-                    .reserve(data.len())
-                    .is_some_and(|reservation| sender.send_reserved(message.clone(), reservation))
-            })
+            .filter(|sender| sender.relay(message.clone(), data.len()))
             .count()
     }
 

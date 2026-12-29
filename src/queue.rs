@@ -57,7 +57,7 @@ impl QueueMemory {
 
     /// Sets the frame's size aside until its reservation is dropped. `None`
     /// when the server is at its ceiling.
-    pub fn reserve(&self, size: usize) -> Option<Reservation> {
+    fn reserve(&self, size: usize) -> Option<Reservation> {
         let reserved = u32::try_from(size)
             .ok()
             .and_then(|size| Arc::clone(&self.free).try_acquire_many_owned(size).ok());
@@ -100,22 +100,28 @@ impl Queued {
 }
 
 #[derive(Clone)]
-pub struct PeerSender(mpsc::Sender<Queued>);
+pub struct PeerSender {
+    frames: mpsc::Sender<Queued>,
+    memory: Arc<QueueMemory>,
+}
 
 impl PeerSender {
     /// A full queue means the client is stuck, so the frame is dropped
     /// instead of holding up everyone else. Returns whether it was taken.
     pub fn send(&self, message: Message) -> bool {
-        self.0.try_send(Queued::new(message)).is_ok()
+        self.frames.try_send(Queued::new(message)).is_ok()
     }
 
-    /// For relayed frames, which count against the server's memory.
-    pub fn send_reserved(&self, message: Message, reservation: Reservation) -> bool {
-        let queued = Queued {
-            message,
-            _reservation: Some(reservation),
-        };
-        self.0.try_send(queued).is_ok()
+    /// For relayed frames of this size, which count against the server's
+    /// memory and are dropped as well when none is left.
+    pub fn relay(&self, message: Message, size: usize) -> bool {
+        self.memory.reserve(size).is_some_and(|reservation| {
+            let queued = Queued {
+                message,
+                _reservation: Some(reservation),
+            };
+            self.frames.try_send(queued).is_ok()
+        })
     }
 }
 
@@ -133,9 +139,9 @@ impl PeerReceiver {
     }
 }
 
-pub fn peer_queue() -> (PeerSender, PeerReceiver) {
-    let (sender, receiver) = mpsc::channel(CAPACITY);
-    (PeerSender(sender), PeerReceiver(receiver))
+pub fn peer_queue(memory: Arc<QueueMemory>) -> (PeerSender, PeerReceiver) {
+    let (frames, receiver) = mpsc::channel(CAPACITY);
+    (PeerSender { frames, memory }, PeerReceiver(receiver))
 }
 
 #[cfg(test)]
@@ -173,9 +179,8 @@ mod tests {
     #[tokio::test]
     async fn a_frame_gives_its_memory_back_when_it_leaves_the_queue() {
         let memory = memory();
-        let (sender, mut receiver) = peer_queue();
-        let reservation = memory.reserve(MIB).expect("memory is free");
-        assert!(sender.send_reserved(Message::Text("x".into()), reservation));
+        let (sender, mut receiver) = peer_queue(Arc::clone(&memory));
+        assert!(sender.relay(Message::Text("x".into()), MIB));
         assert_eq!(memory.in_use(), Volume::mebibytes(1));
 
         let queued = receiver.recv().await.expect("queued frame");
@@ -187,15 +192,13 @@ mod tests {
     #[test]
     fn frames_of_a_dropped_queue_give_their_memory_back() {
         let memory = memory();
-        let (sender, receiver) = peer_queue();
-        let reservation = memory.reserve(MIB).expect("memory is free");
-        assert!(sender.send_reserved(Message::Text("x".into()), reservation));
+        let (sender, receiver) = peer_queue(Arc::clone(&memory));
+        assert!(sender.relay(Message::Text("x".into()), MIB));
         drop(receiver);
         assert_eq!(memory.in_use(), Volume::default());
 
         // A frame the queue did not take is not kept either.
-        let reservation = memory.reserve(MIB).expect("memory is free");
-        assert!(!sender.send_reserved(Message::Text("x".into()), reservation));
+        assert!(!sender.relay(Message::Text("x".into()), MIB));
         assert_eq!(memory.in_use(), Volume::default());
     }
 }

@@ -1,9 +1,14 @@
 use super::*;
 
 use crate::public_url::PublicUrl;
+use crate::queue::MemoryCeiling;
 
 fn network(text: &str) -> ClientNetwork {
     ClientNetwork::of(text.parse().expect("valid address"))
+}
+
+fn plenty_of_memory() -> Arc<QueueMemory> {
+    QueueMemory::new(MemoryCeiling::default())
 }
 
 fn admission() -> Arc<Admission> {
@@ -11,6 +16,7 @@ fn admission() -> Arc<Admission> {
         OriginPolicy::Any,
         AddressSource::Socket,
         DataBudget::Unlimited,
+        plenty_of_memory(),
     )
 }
 
@@ -123,6 +129,7 @@ fn foreign_origin_is_refused_before_anything_is_counted() {
         OriginPolicy::Only(url.origin()),
         AddressSource::Socket,
         DataBudget::Unlimited,
+        plenty_of_memory(),
     );
     let socket = "192.0.2.1:50000".parse().expect("valid address");
     assert_eq!(
@@ -141,7 +148,12 @@ fn foreign_origin_is_refused_before_anything_is_counted() {
 
 fn metered(mib_per_hour: u64) -> Arc<Admission> {
     let budget = DataBudget::per_hour(Volume::mebibytes(mib_per_hour)).expect("a limited budget");
-    Admission::new(OriginPolicy::Any, AddressSource::Socket, budget)
+    Admission::new(
+        OriginPolicy::Any,
+        AddressSource::Socket,
+        budget,
+        plenty_of_memory(),
+    )
 }
 
 #[test]
