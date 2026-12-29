@@ -65,8 +65,10 @@ Found in a review of the relay and the pages; none of them is fixed yet.
 - [ ] **24. Charge the data budget for what is received:** a frame is charged
       with its size times the devices it went to, so a client alone in its
       room uploads for free: 64 connections of one address can send 1 MiB
-      frames without end and use bandwidth and CPU. Charge each frame at
-      least once.
+      frames without end and use bandwidth and CPU. Frames dropped during a
+      hold-off cost nothing either, so an overdrawn network can go on the
+      same way. Charge everything on arrival, and drop connections that keep
+      sending although they were told to hold off.
 - [ ] **25. Limits before the WebSocket upgrade:** admission only covers
       `/ws`. Plain HTTP connections are not counted per network, and the HTTP
       server has no timer, so no timeout for reading request headers: idle or
@@ -112,3 +114,8 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       that follows a code with `qrclip.local` may reach another machine,
       whose page then reads the key from the URL. The same class as tampering
       over plain HTTP, and solved by the same thing, HTTPS (item 5).
+- [ ] **35. Unfinished WebSocket frames:** the limit of 1 MiB per message is
+      checked only once a frame is complete; until then up to 16 MiB of it
+      are buffered per connection, outside `--queue-memory`. 64 connections
+      of one address can hold about 1 GiB that way. Limit the frame size as
+      well, which is checked as soon as the frame's header arrives.
