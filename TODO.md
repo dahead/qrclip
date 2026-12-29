@@ -46,3 +46,69 @@ they are never reassigned, so gaps appear when items are done or dropped.
 - [ ] **17. Recognize links and codes:** URLs in received text become clickable
       links (built as `<a>` elements, text still set via `textContent`), and a
       separate copy button for detected one-time codes.
+
+## Security
+
+Found in a review of the relay and the pages; none of them is fixed yet.
+
+- [ ] **22. Queue memory per network:** the memory for waiting frames is one
+      pool for the whole server. A host with seven devices that do not read
+      binds 7 × 16 MiB, so three such rooms from one address (24 of its 64
+      connections) fill the default 256 MiB, and everyone's frames are
+      dropped. Give each client network a share of the pool.
+- [ ] **23. Rooms per network, coarser IPv6 unit:** every connection can open
+      a room, and an IPv6 /64 counts as one network with 64 connections.
+      About 157 /64 networks fill the 10,000 rooms, and an ordinary /56 from
+      a hoster has 256 of them; new pairings then get close code 4003. Limit
+      the rooms a network may open, and count a larger IPv6 prefix as one
+      network once its /64s add up.
+- [ ] **24. Charge the data budget for what is received:** a frame is charged
+      with its size times the devices it went to, so a client alone in its
+      room uploads for free: 64 connections of one address can send 1 MiB
+      frames without end and use bandwidth and CPU. Charge each frame at
+      least once.
+- [ ] **25. Limits before the WebSocket upgrade:** admission only covers
+      `/ws`. Plain HTTP connections are not counted per network, and the HTTP
+      server has no timer, so no timeout for reading request headers: idle or
+      trickling connections (Slowloris) can use up the file descriptors of a
+      server that faces the internet without a proxy. Add a header timeout
+      and count connections per network at accept.
+- [ ] **26. One address, one limit:** people behind the same address (carrier
+      NAT, an office) share the 64 connections and the attempt budget, so one
+      of them can keep the others out (429). A deliberate trade-off; an idea
+      would be to give a connection that shows a valid pairing proof of a
+      living room priority over one that opens a new room.
+- [ ] **27. Replay and redirection by the server:** the receiver remembers
+      only the last 200 message IDs, and only in memory, so a server can show
+      an old message again after a reload. The ciphertext binds neither
+      sender nor receiver, so a message for one device can be delivered to
+      another, and an old `rekey` frame can be replayed to send a device to a
+      dead room. Put sender, receiver and a counter into the sealed header
+      and reject what does not fit.
+- [ ] **28. Sizes and timing are visible:** the server and anyone on the
+      line see how large messages are and when they go, and compression makes
+      the size tell how compressible a text is. Padding to size classes
+      would hide that at the cost of volume.
+- [ ] **29. Devices verify the host themselves:** a room that everyone left
+      is gone with its host claim, so a device holding the key can open it
+      again as the host. The server cannot prevent that for good; the host
+      would have to sign what it sends, with its public key in the QR code.
+- [ ] **30. Squatting an empty room:** who knows only the session ID can open
+      an empty room with a wrong pairing proof and keep the real devices out
+      for as long as it stays connected (they retry and get in afterwards).
+      Could be closed by deriving the session ID from the key, so the server
+      can check the proof against the ID.
+- [ ] **31. `connect-src` allows any WebSocket host:** the CSP says `ws: wss:`,
+      so injected code could send data anywhere. Narrow it to the page's own
+      address; check first whether every supported browser counts the page's
+      own WebSocket address as `'self'`.
+- [ ] **32. Check the `Host` header:** without it, a website can use DNS
+      rebinding to read `/api/info` and learn the LAN addresses and interface
+      names of the PC.
+- [ ] **33. Removed devices beyond 64:** the server remembers at most 64
+      removed device IDs per room; a device denied after that can knock
+      again under the same ID.
+- [ ] **34. The mDNS name can be answered by anyone in the LAN:** a device
+      that follows a code with `qrclip.local` may reach another machine,
+      whose page then reads the key from the URL. The same class as tampering
+      over plain HTTP, and solved by the same thing, HTTPS (item 5).
