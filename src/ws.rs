@@ -232,7 +232,7 @@ async fn run_session(
         let _ = sink.send(CloseReason::Refused.to_message()).await;
         return;
     };
-    let (tx, mut rx) = peer_queue(permit.queue_memory());
+    let (tx, mut rx) = peer_queue(permit.memory_share());
 
     let peer = match relay.join(&room, &device, &proof, role, tx) {
         Ok(peer) => peer,

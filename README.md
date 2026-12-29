@@ -171,7 +171,9 @@ What the options do:
 - `--queue-memory 128` bounds the memory: frames wait in the server while
   the device they are for is too slow to take them, up to 16 per device.
   All of them together never take more than this many MiB (at least 16,
-  256 if not set). At the ceiling further frames are dropped and the pages
+  256 if not set), and the devices of one client address no more than an
+  eighth of it (at least 16), so devices that never read cannot use it up
+  for everyone. At the ceiling further frames are dropped and the pages
   send them again, so set it to what the machine can spare.
 - `--max-rooms 500` bounds the number of pairings; further ones are refused
   while the server is full.

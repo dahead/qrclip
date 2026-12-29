@@ -51,11 +51,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
 
 Found in a review of the relay and the pages; none of them is fixed yet.
 
-- [ ] **22. Queue memory per network:** the memory for waiting frames is one
-      pool for the whole server. A host with seven devices that do not read
-      binds 7 × 16 MiB, so three such rooms from one address (24 of its 64
-      connections) fill the default 256 MiB, and everyone's frames are
-      dropped. Give each client network a share of the pool.
 - [ ] **23. Rooms per network, coarser IPv6 unit:** every connection can open
       a room, and an IPv6 /64 counts as one network with 64 connections.
       About 157 /64 networks fill the 10,000 rooms, and an ordinary /56 from

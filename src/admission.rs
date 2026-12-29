@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork};
 use crate::public_url::WebOrigin;
-use crate::queue::QueueMemory;
+use crate::queue::{MemoryShare, QueueMemory};
 use crate::traffic::{Allowance, DataBudget, Standing, Volume};
 
 /// Generous for an office or a mobile carrier behind one address, yet far
@@ -130,14 +130,17 @@ struct Usage {
     attempts: AttemptBudget,
     /// Absent when the operator set no data budget.
     allowance: Option<Allowance>,
+    /// For the frames that wait for this network's devices.
+    memory: MemoryShare,
 }
 
 impl Usage {
-    fn new(data_budget: DataBudget, now: Instant) -> Self {
+    fn new(data_budget: DataBudget, memory: MemoryShare, now: Instant) -> Self {
         Self {
             connections: 0,
             attempts: AttemptBudget::full(now),
             allowance: data_budget.allowance(now),
+            memory,
         }
     }
 
@@ -173,19 +176,27 @@ struct Networks {
     /// ones, so sweeping stays cheap however many networks there are.
     sweep_at: usize,
     data_budget: DataBudget,
+    queue_memory: Arc<QueueMemory>,
 }
 
 impl Networks {
-    fn open_connection(&mut self, network: ClientNetwork, now: Instant) -> Result<(), Refusal> {
+    /// Returns the memory the new connection shares with the others of its
+    /// network.
+    fn open_connection(
+        &mut self,
+        network: ClientNetwork,
+        now: Instant,
+    ) -> Result<MemoryShare, Refusal> {
         if self.usage.len() >= self.sweep_at {
             self.usage.retain(|_, usage| !usage.is_idle(now));
             self.sweep_at = (self.usage.len() * 2).max(MIN_SWEEP_SIZE);
         }
-        let data_budget = self.data_budget;
-        self.usage
+        let usage = self
+            .usage
             .entry(network)
-            .or_insert_with(|| Usage::new(data_budget, now))
-            .open_connection(now)
+            .or_insert_with(|| Usage::new(self.data_budget, self.queue_memory.share(), now));
+        usage.open_connection(now)?;
+        Ok(usage.memory.clone())
     }
 
     fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
@@ -203,7 +214,6 @@ pub struct Admission {
     origin_policy: OriginPolicy,
     address_source: AddressSource,
     networks: Mutex<Networks>,
-    queue_memory: Arc<QueueMemory>,
 }
 
 impl Admission {
@@ -220,8 +230,8 @@ impl Admission {
                 usage: HashMap::new(),
                 sweep_at: MIN_SWEEP_SIZE,
                 data_budget,
+                queue_memory,
             }),
-            queue_memory,
         })
     }
 
@@ -253,10 +263,11 @@ impl Admission {
         network: ClientNetwork,
         now: Instant,
     ) -> Result<Permit, Refusal> {
-        self.networks().open_connection(network, now)?;
+        let memory = self.networks().open_connection(network, now)?;
         Ok(Permit {
             admission: Arc::clone(self),
             network,
+            memory,
         })
     }
 }
@@ -266,12 +277,13 @@ impl Admission {
 pub struct Permit {
     admission: Arc<Admission>,
     network: ClientNetwork,
+    memory: MemoryShare,
 }
 
 impl Permit {
     /// Where the frames waiting for this connection find their memory.
-    pub fn queue_memory(&self) -> Arc<QueueMemory> {
-        Arc::clone(&self.admission.queue_memory)
+    pub fn memory_share(&self) -> MemoryShare {
+        self.memory.clone()
     }
 
     /// Charges this connection's network for what just arrived and says

@@ -190,7 +190,7 @@ fn print_start_banner(config: &Config, port: u16, announcement: Option<&Announce
             if url.is_https() && config.address_source == AddressSource::Socket {
                 println!(
                     "  Warning: the proxy in front of this server makes all clients look like\n  \
-                     one address, so they share one connection limit. Let the proxy set\n  \
+                     one address, so they share the limits of one client. Let the proxy set\n  \
                      X-Forwarded-For and start qrclip with --trust-proxy."
                 );
             }

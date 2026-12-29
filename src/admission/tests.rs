@@ -1,7 +1,9 @@
 use super::*;
 
+use axum::extract::ws::Message;
+
 use crate::public_url::PublicUrl;
-use crate::queue::MemoryCeiling;
+use crate::queue::{MemoryCeiling, peer_queue};
 
 fn network(text: &str) -> ClientNetwork {
     ClientNetwork::of(text.parse().expect("valid address"))
@@ -233,4 +235,28 @@ fn counts_open_connections() {
     drop(one);
     assert_eq!(admission.connection_count(), 1);
     drop(two);
+}
+
+#[test]
+fn a_network_shares_its_queue_memory_across_connections() {
+    const FRAME: usize = 1024 * 1024;
+    let admission = admission();
+    let now = Instant::now();
+    let waiting_for = |address: &str| {
+        let permit = admission
+            .admit_network(network(address), now)
+            .expect("admitted");
+        peer_queue(permit.memory_share())
+    };
+    // Nobody reads any of these queues.
+    let queues: Vec<_> = (0..7).map(|_| waiting_for("192.0.2.1")).collect();
+    let taken = queues
+        .iter()
+        .flat_map(|(sender, _)| std::iter::repeat_n(sender, 16))
+        .filter(|sender| sender.relay(Message::Text("x".into()), FRAME))
+        .count();
+    assert_eq!(taken, 32);
+
+    let (other, _receiver) = waiting_for("192.0.2.2");
+    assert!(other.relay(Message::Text("x".into()), FRAME));
 }
