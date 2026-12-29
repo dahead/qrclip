@@ -54,9 +54,17 @@ Found in a review of the relay and the pages; none of them is fixed yet.
 - [ ] **23. Rooms per network, coarser IPv6 unit:** every connection can open
       a room, and an IPv6 /64 counts as one network with 64 connections.
       About 157 /64 networks fill the 10,000 rooms, and an ordinary /56 from
-      a hoster has 256 of them; new pairings then get close code 4003. Limit
-      the rooms a network may open, and count a larger IPv6 prefix as one
-      network once its /64s add up.
+      a hoster has 256 of them; with `--max-rooms 500` eight IPv4 addresses
+      are enough. New pairings then get close code 4003.
+      - Decided: limit the rooms a network may hold open, and let the operator
+        set that number with an option of its own (command line and
+        environment variable, like `--max-rooms`).
+      - Proposed default: 1/50 of `--max-rooms`, i.e. 10 at 500 and 200 at
+        10,000. In the LAN the 64 connections are reached first, so nothing
+        changes there. All people behind one address share the number.
+      - Proposed for IPv6: keep the limits per /64 and add higher ones for
+        the /56 around it. Nothing coarser, because mobile carriers give
+        every phone a /64 of its own.
 - [ ] **25. Limits before the WebSocket upgrade:** admission only covers
       `/ws`. Plain HTTP connections are not counted per network, and the HTTP
       server has no timer, so no timeout for reading request headers: idle or
