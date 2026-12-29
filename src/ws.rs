@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::stream::SplitStream;
@@ -19,6 +19,7 @@ use crate::admission::{Admission, Permit};
 use crate::credential::{HostSecret, PairingProof};
 use crate::queue::{Queued, peer_queue};
 use crate::relay::{CloseReason, DEFAULT_CAPACITY, Relay, Role, WhenFull};
+use crate::socket::ArrivalMeter;
 use crate::stats::Counters;
 use crate::traffic::{ToldHoldOff, Volume};
 use intake::Intake;
@@ -26,6 +27,8 @@ use intake::Intake;
 /// Clients split long texts into parts that stay below this limit once
 /// encrypted and base64-encoded.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// How much of the next messages may be read along with one.
+const READ_AHEAD_BYTES: usize = 128 * 1024;
 /// Keeps connections open through proxies/NAT that cut idle connections.
 const PING_INTERVAL: Duration = Duration::from_secs(25);
 /// Without any sign of life (not even a pong) the client counts as gone, e.g. a
@@ -101,10 +104,12 @@ impl Introduction {
     }
 
     /// The connection's first text frame, if it comes in time and is one.
-    async fn read(stream: &mut SplitStream<WebSocket>) -> Option<Self> {
+    async fn read(stream: &mut SplitStream<WebSocket>, intake: &mut Intake<'_>) -> Option<Self> {
         let first_text = async {
             loop {
-                match stream.next().await?.ok()? {
+                let message = stream.next().await?.ok()?;
+                intake.receive(&message)?;
+                match message {
                     Message::Text(text) => return Some(text),
                     Message::Ping(_) | Message::Pong(_) => {}
                     _ => return None,
@@ -171,6 +176,7 @@ pub async fn handler(
     Path(room): Path<String>,
     Query(params): Query<ConnectParams>,
     ConnectInfo(socket): ConnectInfo<SocketAddr>,
+    Extension(meter): Extension<Arc<ArrivalMeter>>,
     headers: HeaderMap,
     State(endpoint): State<Endpoint>,
 ) -> Response {
@@ -193,7 +199,8 @@ pub async fn handler(
     // until then the library would buffer far more of it.
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| run_session(socket, room, params.d, endpoint, permit))
+        .read_buffer_size(READ_AHEAD_BYTES)
+        .on_upgrade(move |socket| run_session(socket, room, params.d, endpoint, permit, meter))
 }
 
 fn is_valid_id(id: &str) -> bool {
@@ -217,12 +224,15 @@ async fn run_session(
     device: String,
     endpoint: Endpoint,
     permit: Permit,
+    meter: Arc<ArrivalMeter>,
 ) {
     let Endpoint {
         relay, counters, ..
     } = endpoint;
     let (mut sink, mut stream) = socket.split();
-    let Some(Introduction { proof, role }) = Introduction::read(&mut stream).await else {
+    let mut intake = Intake::start(&permit, &meter, &counters);
+    let introduction = Introduction::read(&mut stream, &mut intake).await;
+    let Some(Introduction { proof, role }) = introduction else {
         let _ = sink.send(CloseReason::Refused.to_message()).await;
         return;
     };
@@ -257,7 +267,6 @@ async fn run_session(
     });
 
     let mut told = ToldHoldOff::default();
-    let mut intake = Intake::new(&permit, &counters);
     while let Ok(Some(Ok(message))) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
         // To a page the end looks like a lost connection, so it comes back.
         let Some(standing) = intake.receive(&message) else {

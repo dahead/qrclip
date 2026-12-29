@@ -19,7 +19,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 use crate::admission::Admission;
-use crate::socket::ClientSocket;
+use crate::socket::{ArrivalMeter, ClientSocket};
 use crate::stats::Counters;
 
 /// Out of file descriptors, most likely; until some are free again, trying
@@ -81,8 +81,9 @@ impl HttpServer {
                 self.counters.refused_socket();
                 continue;
             };
-            let socket = ClientSocket::new(stream, permit);
-            self.answer(socket, client, stop.subscribe());
+            let meter = Arc::new(ArrivalMeter::default());
+            let socket = ClientSocket::new(stream, Arc::clone(&meter), permit);
+            self.answer(socket, client, meter, stop.subscribe());
         }
         drop(self.listener);
         stop.send_replace(());
@@ -99,10 +100,18 @@ impl HttpServer {
         }
     }
 
-    fn answer(&self, socket: ClientSocket, client: SocketAddr, mut stopping: watch::Receiver<()>) {
+    fn answer(
+        &self,
+        socket: ClientSocket,
+        client: SocketAddr,
+        meter: Arc<ArrivalMeter>,
+        mut stopping: watch::Receiver<()>,
+    ) {
         let router = TowerToHyperService::new(self.router.clone());
         let service = service_fn(move |mut request: Request<Incoming>| {
-            request.extensions_mut().insert(ConnectInfo(client));
+            let extensions = request.extensions_mut();
+            extensions.insert(ConnectInfo(client));
+            extensions.insert(Arc::clone(&meter));
             router.call(request)
         });
         let connection = http1::Builder::new()

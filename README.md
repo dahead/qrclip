@@ -166,7 +166,7 @@ What the options do:
   uploading what would be dropped, and shows on the entry that the server
   limits the data volume and about how long the transfer still takes. A
   transfer thus continues slowly instead of failing. A frame counts as soon
-  as it arrives, even if it reaches nobody, and once more for every further
+  as it arrives, even if it reaches nobody or is broken off, and once more for every further
   device it goes to. A client that ignores the wait and keeps uploading is
   disconnected once its address has sent 64 MiB that way. Without the option
   nothing is limited, which is right in the LAN.
@@ -189,7 +189,7 @@ What the options do:
   now and the memory taken by waiting frames, and for the interval the
   admitted and refused connections, the relayed volume, the frames
   dropped over the data budget or for lack of memory and the connections
-  ended for ignoring the budget. It contains no addresses, IDs or contents. With systemd it lands in the journal
+  ended for ignoring the budget or for a message without end. It contains no addresses, IDs or contents. With systemd it lands in the journal
   (`journalctl -u qrclip`).
 
 Always on, with or without these options: each client address may hold 64

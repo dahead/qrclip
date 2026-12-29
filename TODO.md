@@ -90,11 +90,6 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       that follows a code with `qrclip.local` may reach another machine,
       whose page then reads the key from the URL. The same class as tampering
       over plain HTTP, and solved by the same thing, HTTPS (item 5).
-- [ ] **36. Endless message of empty fragments:** a message may come in any
-      number of fragments, and empty ones never reach its size limit. Until
-      it is complete the server does not see it, so it is charged to no
-      budget; only the idle timeout ends the connection after 75 s, and a new
-      one can go on. Count the bytes on the connection itself.
 - [ ] **37. Slow transfers behind one address over the budget:** when sender
       and receiver share an address (two devices in one home, server on the
       internet), every part overdraws the budget for a moment, and just then
@@ -107,3 +102,8 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       budget and the queue memory only per /64. A single /56 thus has 256
       data budgets, and eight of its /64 are enough to fill the queue memory
       with devices that never read.
+- [ ] **39. Plain requests are free:** the data budget covers sessions only.
+      A client can load the files of the pages over and over on its 128
+      sockets, and nothing limits or counts that traffic. Charge the answers
+      to the budget of its network or limit its requests; a proxy in front
+      can do the latter already.

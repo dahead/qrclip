@@ -13,8 +13,11 @@ pub struct Volume(u64);
 impl Volume {
     /// The longest header of a frame from a client.
     const FRAME_HEADER: Self = Self(14);
+    /// A message may take up one byte more on the wire for this many of its
+    /// own, which allows for frames down to half a KiB.
+    const CONTENT_PER_FRAMING: u64 = 64;
 
-    pub fn bytes(bytes: u64) -> Self {
+    pub const fn bytes(bytes: u64) -> Self {
         Self(bytes)
     }
 
@@ -28,12 +31,26 @@ impl Volume {
         Self::of_length(length).max(Self::FRAME_HEADER)
     }
 
+    /// The most a message of this length takes up on the wire. Browsers cut
+    /// long ones into frames of many KiB, each with a header.
+    pub fn framed(length: usize) -> Self {
+        let content = Self::of_length(length);
+        content
+            .plus(Self::FRAME_HEADER)
+            .plus(Self(content.0 / Self::CONTENT_PER_FRAMING))
+    }
+
     pub fn times(self, count: usize) -> Self {
         Self(self.0.saturating_mul(Self::of_length(count).0))
     }
 
-    fn plus(self, other: Self) -> Self {
+    pub fn plus(self, other: Self) -> Self {
         Self(self.0.saturating_add(other.0))
+    }
+
+    /// Nothing is left when the other one is larger.
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0.saturating_sub(other.0))
     }
 
     pub fn mebibytes(mib: u64) -> Self {
