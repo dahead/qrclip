@@ -64,6 +64,15 @@ impl AddressSource {
         };
         ClientNetwork::of(reported.unwrap_or_else(|| socket.ip()))
     }
+
+    /// Whose socket this is, before anything was read from it. `None` for one
+    /// of the proxy's, which carry the requests of all its clients.
+    pub fn socket_owner(self, socket: SocketAddr) -> Option<ClientNetwork> {
+        match self {
+            Self::Socket => Some(ClientNetwork::of(socket.ip())),
+            Self::ProxyHeader => None,
+        }
+    }
 }
 
 /// A proxy appends the address it saw to whatever the client sent, so only
@@ -143,6 +152,18 @@ mod tests {
         assert_eq!(
             AddressSource::ProxyHeader.client_network(socket("127.0.0.1"), &headers),
             ClientNetwork::of(ip("203.0.113.9"))
+        );
+    }
+
+    #[test]
+    fn a_socket_belongs_to_a_client_unless_a_proxy_stands_between() {
+        assert_eq!(
+            AddressSource::Socket.socket_owner(socket("192.0.2.1")),
+            Some(ClientNetwork::of(ip("192.0.2.1")))
+        );
+        assert_eq!(
+            AddressSource::ProxyHeader.socket_owner(socket("127.0.0.1")),
+            None
         );
     }
 

@@ -194,10 +194,18 @@ What the options do:
 
 Always on, with or without these options: each client address may hold 64
 connections and open one new connection per second (60 at once after a
-pause). An IPv6 /64 counts as one address, and so do all people behind one
+pause). It may have 128 sockets open in all, those that load the pages
+included; behind a proxy (`--trust-proxy`) that count is the proxy's
+business. A socket is closed when no complete request arrives on it for
+10 seconds. An IPv6 /64 counts as one address, and so do all people behind one
 shared address, such as an office or a mobile carrier. The /56 around an
 IPv6 /64, which often belongs to one customer, may hold four times the
-connections and pairings of one address, because it contains 256 of them.
+sockets, connections and pairings of one address, because it contains 256
+of them.
+
+Every socket takes a file descriptor. Linux often allows a program only 1024
+of them; `deploy/qrclip.service` raises that to 65536 (`LimitNOFILE`), a
+server started in another way may need `ulimit -n`.
 
 The server keeps nothing on disk and no pairing survives a restart; the
 pages reconnect by themselves and the host sets its pairing up again.

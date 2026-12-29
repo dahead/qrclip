@@ -10,6 +10,9 @@ ExecStart=/usr/local/bin/qrclip --listen 0.0.0.0:8080
 # On the internet, add limits and load figures in the journal, e.g.:
 #   --data-budget 500 --queue-memory 128 --max-rooms 500 --stats 10
 Restart=on-failure
+# Every connection takes a file descriptor, and the default of 1024 is far
+# below what the server's own limits allow.
+LimitNOFILE=65536
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

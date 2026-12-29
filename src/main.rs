@@ -12,6 +12,7 @@ mod occupancy;
 mod public_url;
 mod queue;
 mod relay;
+mod socket;
 mod stats;
 mod traffic;
 mod ws;
@@ -114,6 +115,8 @@ async fn run(config: Config) -> std::io::Result<()> {
             memory,
         ));
     }
+    let admission = Arc::clone(&endpoint.admission);
+    let counters = Arc::clone(&endpoint.counters);
     let info_state = Arc::new(InfoState {
         public_url: config.public_url,
         port,
@@ -128,7 +131,9 @@ async fn run(config: Config) -> std::io::Result<()> {
         .route("/ws/{room}", get(ws::handler).with_state(endpoint))
         .layer(middleware::from_fn(assets::security_headers));
 
-    HttpServer::new(listener, app).run(shutdown_signal()).await;
+    HttpServer::new(listener, app, admission, counters)
+        .run(shutdown_signal())
+        .await;
     // Open connections may still hold the page state, so the announcement is
     // stopped through its own handle instead of waiting for them.
     if let Some(announcement) = announcement {

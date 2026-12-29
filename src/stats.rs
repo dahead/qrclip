@@ -36,6 +36,7 @@ pub struct Counters {
     admitted: AtomicU64,
     /// In the order of the refusals' own list.
     refused: [AtomicU64; Refusal::ALL.len()],
+    refused_sockets: AtomicU64,
     relayed_bytes: AtomicU64,
     over_budget: AtomicU64,
     cut_off: AtomicU64,
@@ -55,6 +56,11 @@ impl Counters {
         for (_, count) in slots.filter(|(kind, _)| **kind == refusal) {
             count.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// A socket was closed at once because its network holds too many.
+    pub fn refused_socket(&self) {
+        self.refused_sockets.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn relayed(&self, volume: Volume) {
@@ -81,6 +87,7 @@ impl Counters {
                 .zip(&self.refused)
                 .map(|(refusal, count)| (*refusal, take(count)))
                 .collect(),
+            refused_sockets: take(&self.refused_sockets),
             relayed: Volume::bytes(take(&self.relayed_bytes)),
             over_budget: take(&self.over_budget),
             cut_off: take(&self.cut_off),
@@ -91,6 +98,7 @@ impl Counters {
 struct Period {
     admitted: u64,
     refused: Vec<(Refusal, u64)>,
+    refused_sockets: u64,
     relayed: Volume,
     over_budget: u64,
     cut_off: u64,
@@ -104,9 +112,9 @@ impl fmt::Display for Period {
         }
         write!(
             f,
-            ", {} relayed, {} frames dropped over the data budget, \
+            " {} sockets, {} relayed, {} frames dropped over the data budget, \
              {} connections ended for ignoring it",
-            self.relayed, self.over_budget, self.cut_off
+            self.refused_sockets, self.relayed, self.over_budget, self.cut_off
         )
     }
 }
@@ -154,18 +162,19 @@ mod tests {
         counters.admitted();
         counters.admitted();
         counters.refused(Refusal::TooManyAttempts);
+        counters.refused_socket();
         counters.relayed(Volume::mebibytes(3));
         counters.dropped_over_budget();
         counters.cut_off();
         assert_eq!(
             counters.take().to_string(),
-            "2 admitted, refused 0 origin 1 attempts 0 connections, \
+            "2 admitted, refused 0 origin 1 attempts 0 connections 1 sockets, \
              3.0 MiB relayed, 1 frames dropped over the data budget, \
              1 connections ended for ignoring it"
         );
         assert_eq!(
             counters.take().to_string(),
-            "0 admitted, refused 0 origin 0 attempts 0 connections, \
+            "0 admitted, refused 0 origin 0 attempts 0 connections 0 sockets, \
              0.0 MiB relayed, 0 frames dropped over the data budget, \
              0 connections ended for ignoring it"
         );

@@ -51,12 +51,6 @@ they are never reassigned, so gaps appear when items are done or dropped.
 
 Found in a review of the relay and the pages; none of them is fixed yet.
 
-- [ ] **25. Limits before the WebSocket upgrade:** admission only covers
-      `/ws`. Plain HTTP connections are not counted per network, and the HTTP
-      server has no timer, so no timeout for reading request headers: idle or
-      trickling connections (Slowloris) can use up the file descriptors of a
-      server that faces the internet without a proxy. Add a header timeout
-      and count connections per network at accept.
 - [ ] **26. One address, one limit:** people behind the same address (carrier
       NAT, an office) share the 64 connections and the attempt budget, so one
       of them can keep the others out (429). A deliberate trade-off; an idea
@@ -100,8 +94,7 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       number of fragments, and empty ones never reach its size limit. Until
       it is complete the server does not see it, so it is charged to no
       budget; only the idle timeout ends the connection after 75 s, and a new
-      one can go on. Count the bytes on the connection itself, which needs
-      the server's own accept loop, as item 25 does.
+      one can go on. Count the bytes on the connection itself.
 - [ ] **37. Slow transfers behind one address over the budget:** when sender
       and receiver share an address (two devices in one home, server on the
       internet), every part overdraws the budget for a moment, and just then

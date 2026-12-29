@@ -33,12 +33,14 @@ async fn serve(rooms: RoomsPerNetwork, data_budget: DataBudget) -> SocketAddr {
         ),
         counters: Counters::new(),
     };
+    let admission = Arc::clone(&endpoint.admission);
+    let counters = Arc::clone(&endpoint.counters);
     let app = Router::new().route("/ws/{room}", get(handler).with_state(endpoint));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("free port");
     let address = listener.local_addr().expect("bound");
-    tokio::spawn(HttpServer::new(listener, app).run(std::future::pending()));
+    tokio::spawn(HttpServer::new(listener, app, admission, counters).run(std::future::pending()));
     address
 }
 

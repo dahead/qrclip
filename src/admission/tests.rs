@@ -2,7 +2,9 @@ use super::*;
 
 use axum::extract::ws::Message;
 
-use crate::occupancy::{FULL_NETWORKS_PER_SITE, MAX_CONNECTIONS_PER_NETWORK};
+use crate::occupancy::{
+    FULL_NETWORKS_PER_SITE, MAX_CONNECTIONS_PER_NETWORK, MAX_SOCKETS_PER_NETWORK,
+};
 use crate::public_url::PublicUrl;
 use crate::queue::{MemoryCeiling, peer_queue};
 use crate::relay::RoomLimit;
@@ -79,6 +81,45 @@ fn caps_connections_per_ipv6_site() {
 
     drop(permits);
     assert!(admission.admit_network(in_site(0), now).is_ok());
+}
+
+#[test]
+fn caps_sockets_per_ipv6_site() {
+    let admission = admission();
+    let now = Instant::now();
+    let in_site = |i: usize| {
+        let address = format!("[2001:db8:1:{i:x}::1]:50000");
+        address.parse().expect("valid address")
+    };
+    let most = MAX_SOCKETS_PER_NETWORK * FULL_NETWORKS_PER_SITE;
+    let permits: Vec<SocketPermit> = (0..most)
+        .map(|i| {
+            admission
+                .take_in_at(in_site(i % 0x100), now)
+                .expect("below the cap")
+        })
+        .collect();
+    assert!(admission.take_in_at(in_site(0), now).is_none());
+    assert!(admission.take_in_at(in_site(0x100), now).is_some());
+
+    drop(permits);
+    assert!(admission.take_in_at(in_site(0), now).is_some());
+}
+
+#[test]
+fn remembers_a_network_while_it_holds_a_socket() {
+    let admission = admission();
+    let now = Instant::now();
+    let client = "192.0.2.1:50000".parse().expect("valid address");
+    let permit = admission.take_in_at(client, now);
+    let idle = |admission: &Admission| {
+        let mut networks = admission.networks();
+        let usage = networks.usage.get_mut(&network("192.0.2.1"));
+        usage.expect("known network").is_idle(now)
+    };
+    assert!(!idle(&admission));
+    drop(permit);
+    assert!(idle(&admission));
 }
 
 #[test]

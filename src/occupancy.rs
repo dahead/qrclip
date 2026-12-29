@@ -9,6 +9,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// Generous for an office or a mobile carrier behind one address, yet far
 /// below what the whole server holds.
 pub const MAX_CONNECTIONS_PER_NETWORK: usize = 64;
+/// More than the connections, because a page is loaded over sockets of its
+/// own, up to six per browser, which stay open for a moment afterwards.
+pub const MAX_SOCKETS_PER_NETWORK: usize = 128;
 /// A site holds as much as this many of its networks. More than one, because
 /// the phones of a mobile carrier are networks of their own.
 pub const FULL_NETWORKS_PER_SITE: usize = 4;
@@ -92,6 +95,7 @@ struct Places {
 }
 
 pub struct Occupancy {
+    sockets: Quota,
     connections: Quota,
     rooms: Quota,
 }
@@ -99,6 +103,7 @@ pub struct Occupancy {
 impl Occupancy {
     pub fn of_network(rooms: RoomsPerNetwork) -> Self {
         Self {
+            sockets: Quota::new(MAX_SOCKETS_PER_NETWORK),
             connections: Quota::new(MAX_CONNECTIONS_PER_NETWORK),
             rooms: Quota::new(rooms.0),
         }
@@ -106,9 +111,18 @@ impl Occupancy {
 
     pub fn of_site(rooms: RoomsPerNetwork) -> Self {
         Self {
+            sockets: Quota::of_site(MAX_SOCKETS_PER_NETWORK),
             connections: Quota::of_site(MAX_CONNECTIONS_PER_NETWORK),
             rooms: Quota::of_site(rooms.0),
         }
+    }
+
+    /// `None` when this network, or the site it is in, holds as many sockets
+    /// as it may.
+    pub fn open_socket(&self, site: Option<&Self>) -> Option<SocketClaim> {
+        let sockets = self.sockets.within(site.map(|site| &site.sockets));
+        let places = sockets.claim()?;
+        Some(SocketClaim { _places: places })
     }
 
     /// `None` when this network, or the site it is in, holds as many
@@ -131,11 +145,16 @@ impl Occupancy {
 
     /// A room can outlast the connections of the network that opened it.
     pub fn is_empty(&self) -> bool {
-        self.connections() == 0 && self.rooms.in_use() == 0
+        self.sockets.in_use() == 0 && self.connections() == 0 && self.rooms.in_use() == 0
     }
 }
 
-/// One open connection.
+/// One open socket, whatever is spoken on it.
+pub struct SocketClaim {
+    _places: Places,
+}
+
+/// One open connection to the relay.
 pub struct ConnectionClaim {
     _places: Places,
 }

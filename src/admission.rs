@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::client::{AddressSource, ClientNetwork, ClientSite};
-use crate::occupancy::{ConnectionClaim, Occupancy, RoomShare, RoomsPerNetwork};
+use crate::occupancy::{ConnectionClaim, Occupancy, RoomShare, RoomsPerNetwork, SocketClaim};
 use crate::public_url::WebOrigin;
 use crate::queue::{MemoryShare, QueueMemory};
 use crate::traffic::{Allowance, DataBudget, Standing, Volume};
@@ -231,6 +231,11 @@ impl Networks {
         usage.open_connection(site, now)
     }
 
+    fn open_socket(&mut self, network: ClientNetwork, now: Instant) -> Option<SocketClaim> {
+        let (usage, site) = self.account(network, now);
+        usage.occupancy.open_socket(site)
+    }
+
     fn allowance(&mut self, network: ClientNetwork) -> Option<&mut Allowance> {
         self.usage.get_mut(&network)?.allowance.as_mut()
     }
@@ -279,6 +284,20 @@ impl Admission {
             .sum()
     }
 
+    /// Decides about a socket as soon as it is open, before anything was read
+    /// from it. `None` when its client holds as many as it may.
+    pub fn take_in(&self, socket: SocketAddr) -> Option<SocketPermit> {
+        self.take_in_at(socket, Instant::now())
+    }
+
+    fn take_in_at(&self, socket: SocketAddr, now: Instant) -> Option<SocketPermit> {
+        let claim = match self.address_source.socket_owner(socket) {
+            Some(network) => Some(self.networks().open_socket(network, now)?),
+            None => None,
+        };
+        Some(SocketPermit { _claim: claim })
+    }
+
     pub fn admit(
         self: &Arc<Self>,
         socket: SocketAddr,
@@ -303,6 +322,12 @@ impl Admission {
             admitted,
         })
     }
+}
+
+/// One open socket. It counts against its client until it is dropped, or not
+/// at all if it belongs to the proxy.
+pub struct SocketPermit {
+    _claim: Option<SocketClaim>,
 }
 
 /// One admitted connection. It counts against its network until it is
