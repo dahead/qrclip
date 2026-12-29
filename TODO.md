@@ -114,8 +114,3 @@ Found in a review of the relay and the pages; none of them is fixed yet.
       that follows a code with `qrclip.local` may reach another machine,
       whose page then reads the key from the URL. The same class as tampering
       over plain HTTP, and solved by the same thing, HTTPS (item 5).
-- [ ] **35. Unfinished WebSocket frames:** the limit of 1 MiB per message is
-      checked only once a frame is complete; until then up to 16 MiB of it
-      are buffered per connection, outside `--queue-memory`. 64 connections
-      of one address can hold about 1 GiB that way. Limit the frame size as
-      well, which is checked as soon as the frame's header arrives.

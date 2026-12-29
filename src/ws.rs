@@ -186,7 +186,10 @@ pub async fn handler(
     if !is_valid_id(&params.d) {
         return (StatusCode::BAD_REQUEST, "invalid device ID").into_response();
     }
+    // The message limit alone is checked only once a frame is complete, and
+    // until then the library would buffer far more of it.
     ws.max_message_size(MAX_MESSAGE_BYTES)
+        .max_frame_size(MAX_MESSAGE_BYTES)
         .on_upgrade(move |socket| run_session(socket, room, params.d, endpoint, permit))
 }
 
@@ -286,6 +289,9 @@ async fn run_session(
     relay.leave(&room, peer);
     writer.abort();
 }
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {
